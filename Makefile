@@ -14,7 +14,7 @@ LIB_SRCS := src/base64.c src/json.c src/log.c src/protocol.c src/config.c \
             src/crypto.c src/capture.c src/session.c
 LIB_OBJS := $(LIB_SRCS:src/%.c=$(BUILD)/%.o)
 PAM_OBJ := $(BUILD)/pam_desknock.o
-TOOLS := $(BUILD)/desknock-keygen $(BUILD)/desknock-sim-phone $(BUILD)/desknock-auth
+TOOLS := $(BUILD)/desknock-keygen $(BUILD)/desknock-sim-phone $(BUILD)/desknock-auth $(BUILD)/desknock-setup
 TEST_NAMES := test_json test_base64 test_protocol test_config test_crypto \
               test_capture test_session test_pam_load
 TEST_BINS := $(addprefix $(BUILD)/,$(TEST_NAMES))
@@ -52,11 +52,15 @@ $(BUILD)/desknock-sim-phone: tools/desknock_sim_phone.c $(BUILD)/libdesknock.a |
 $(BUILD)/desknock-auth: tools/desknock_auth.c $(BUILD)/libdesknock.a | $(BUILD)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) -o $@ $< $(BUILD)/libdesknock.a $(CRYPTO_LIBS)
 
+$(BUILD)/desknock-setup: tools/desknock_setup.c $(BUILD)/libdesknock.a | $(BUILD)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) -o $@ $< $(BUILD)/libdesknock.a $(CRYPTO_LIBS)
+
 $(BUILD)/test_%: tests/test_%.c $(BUILD)/libdesknock.a tests/test_util.h | $(BUILD)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) -o $@ $< $(BUILD)/libdesknock.a $(CRYPTO_LIBS) -lpthread -ldl
 
-test: $(TEST_BINS)
+test: $(TEST_BINS) $(TOOLS)
 	@set -e; for t in $(TEST_BINS); do echo "== $$t"; $$t; done
+	@echo "== tests/test_setup.sh"; ./tests/test_setup.sh
 
 install: all
 	install -d $(DESTDIR)$(PAM_MODDIR) $(DESTDIR)$(BINDIR) $(DESTDIR)$(SYSCONFDIR)
@@ -71,7 +75,7 @@ install: all
 
 uninstall:
 	rm -f $(DESTDIR)$(PAM_MODDIR)/pam_desknock.so
-	rm -f $(DESTDIR)$(BINDIR)/desknock-keygen $(DESTDIR)$(BINDIR)/desknock-sim-phone $(DESTDIR)$(BINDIR)/desknock-auth
+	rm -f $(DESTDIR)$(BINDIR)/desknock-keygen $(DESTDIR)$(BINDIR)/desknock-sim-phone $(DESTDIR)$(BINDIR)/desknock-auth $(DESTDIR)$(BINDIR)/desknock-setup
 
 clean:
 	rm -rf $(BUILD)

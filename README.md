@@ -1,6 +1,6 @@
 # pam_desknock
 
-`pam_desknock` is a local-first Linux PAM authentication module that unlocks a
+`pam_desknock` is a local-first Linux PAM authentication module that unlocks a 
 desktop by proving **physical co-presence** with an Android phone resting on
 the same desk. No Bluetooth pairing, cloud service, or push notifications are
 involved: both devices independently time 4–5 taps on a modifier key
@@ -59,6 +59,8 @@ tools/
   desknock_keygen.c    P-256 keygen for the simulator/tests
   desknock_sim_phone.c Pocket phone simulator (replays given deltas and signs)
   desknock_auth.c      Standalone one-shot diagnostic session (no PAM/sudo needed)
+  desknock_setup.c     Console setup wizard: preflight, live test, config + PAM
+                       apply/backup/restore (line-based UI, no ncurses dep)
 tests/                 8 C test binaries (json, base64, protocol, config, crypto,
                        capture, loopback session engine, PAM module dlopen)
 android/               Kotlin Android companion app (Gradle project, no runtime deps)
@@ -84,8 +86,8 @@ docs/protocol.md       Complete wire protocol and timing algorithm specification
 ## Build and test (Linux)
 
 ```sh
-make                       # libdesknock.a, pam_desknock.so, desknock-keygen, desknock-sim-phone, desknock-auth
-make test                  # builds and runs all 8 C test binaries (825 checks)
+make                       # libdesknock.a, pam_desknock.so, keygen, sim-phone, auth, setup
+make test                  # 8 C test binaries (825 checks) + setup fixture tests
 ```
 
 No root privileges are needed to build or run the tests. The session test
@@ -209,22 +211,65 @@ port.
 Options are `key = value` lines; `#` starts a comment, unknown keys are
 rejected, and invalid values fail closed (the module falls back to password).
 
-| Key | Default | Meaning |
-|---|---|---|
-| `phone_ip` | (required) | Numeric IPv4 or IPv6 address of the phone. |
-| `phone_port` | `47653` | UDP port the phone listens on. |
-| `public_key_file` | — | PEM public key path. Set exactly one of this or `public_key_b64`. |
-| `public_key_b64` | — | Base64 SPKI DER public key (as exported by the app). |
-| `window_ms` | `3500` | Capture window in ms (100..60000 Linux side; Android accepts 500..10000). |
-| `tolerance_ms` | `15` | Inclusive max difference per relative tap interval. |
-| `min_taps` | `4` | Minimum accepted taps (4..16). |
-| `max_taps` | `8` | Maximum accepted taps (`min_taps`..16). |
-| `response_grace_ms` | `1500` | Extra wait for the signed reply after the window. |
-| `retransmit_ms` | `400` | Challenge retransmission interval inside the window. |
-| `retries` | `2` | Max retransmissions (0..5). |
-| `max_extra_taps` | `2` | Max extra phone-side ring events tolerated by interval subsequence matching (0..4). |
-| `key_code` | `KEY_RIGHTCTRL` (97) | Numeric Linux key code or common `KEY_*` name (`KEY_LEFTCTRL`, `KEY_RIGHTALT`, `KEY_F12`, …). |
-| `debug` | `false` | Verbose logging. |
+
+| Key                 | Default              | Meaning                                                                                        |
+| ------------------- | -------------------- | ---------------------------------------------------------------------------------------------- |
+| `phone_ip`          | (required)           | Numeric IPv4 or IPv6 address of the phone.                                                     |
+| `phone_port`        | `47653`              | UDP port the phone listens on.                                                                 |
+| `public_key_file`   | —                   | PEM public key path. Set exactly one of this or `public_key_b64`.                              |
+| `public_key_b64`    | —                   | Base64 SPKI DER public key (as exported by the app).                                           |
+| `window_ms`         | `3500`               | Capture window in ms (100..60000 Linux side; Android accepts 500..10000).                      |
+| `tolerance_ms`      | `15`                 | Inclusive max difference per relative tap interval.                                            |
+| `min_taps`          | `4`                  | Minimum accepted taps (4..16).                                                                 |
+| `max_taps`          | `8`                  | Maximum accepted taps (`min_taps`..16).                                                        |
+| `response_grace_ms` | `1500`               | Extra wait for the signed reply after the window.                                              |
+| `retransmit_ms`     | `400`                | Challenge retransmission interval inside the window.                                           |
+| `retries`           | `2`                  | Max retransmissions (0..5).                                                                    |
+| `max_extra_taps`    | `2`                  | Max extra phone-side ring events tolerated by interval subsequence matching (0..4).            |
+| `key_code`          | `KEY_RIGHTCTRL` (97) | Numeric Linux key code or common `KEY_*` name (`KEY_LEFTCTRL`, `KEY_RIGHTALT`, `KEY_F12`, …). |
+| `debug`             | `false`              | Verbose logging.                                                                               |
+
+## Console setup wizard on a new machine
+
+`desknock-setup` automates the manual setup steps on a fresh machine:
+
+```sh
+sudo make install                 # installs desknock-setup in /usr/bin too
+sudo desknock-setup               # interactive line-based wizard
+```
+
+The wizard runs preflight checks (PAM module, detected PAM auth target,
+evdev/keyboard access), prompts for the phone IP and public key (paste
+`public_key_b64`, a PEM path, or a `public_key_b64 = ...` line from the
+Android app), validates the P-256 key, optionally edits advanced options, runs
+a live tap test with retry/tolerance controls, previews the PAM diff, and
+applies the config + PAM changes only after confirmation.
+
+It creates timestamped backups under `/var/lib/desknock/backups/` and records
+the latest one in `LATEST`. Other modes:
+
+```sh
+desknock-setup --status                          # module/config/PAM/backup state
+desknock-setup --test --conf /etc/pam_desknock.conf
+sudo desknock-setup --restore                    # restore latest PAM + config backup
+desknock-setup --dry-run --skip-test --force \
+    --phone-ip 192.168.1.50 --public-key-b64 '...' \
+    --conf /tmp/test.conf --pam-auth /tmp/pam-auth --backup-dir /tmp/backups
+```
+
+Flags for unattended use: `--yes --skip-test --force`, `--conf`, `--pam-auth`,
+`--backup-dir`, `--phone-ip`, `--phone-port`, `--public-key-b64`,
+`--public-key-file`, `--window-ms`, `--tolerance-ms`, `--min-taps`,
+`--max-taps`, `--max-extra-taps`, `--key-code`, `--dry-run`.
+
+The PAM planner inserts the DeskKnock line before `pam_unix.so`, computes the
+`success=N` skip count from the existing `pam_unix` control (including
+faillock `authfail`), and bumps any earlier auth line whose `success` jump
+spans the insertion point (e.g. `pam_systemd_home`). It handles Arch/Fedora
+`system-auth` and Debian/Ubuntu `common-auth` layouts, resolves symlinked PAM
+files, is idempotent, and restores byte-identical backups. `make test` runs
+fixture-based tests for both layouts, dry-run, rerun, rollback, interactive
+mode and status.
 
 ## Testing without a phone (simulator)
 

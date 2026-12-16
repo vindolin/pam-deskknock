@@ -1,0 +1,127 @@
+#!/bin/bash
+# Fixture-based tests for desknock-setup (no root required).
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+TMP=$(mktemp -d /tmp/desknock-setup-test.XXXXXX)
+trap 'rm -rf "$TMP"' EXIT
+
+fail() { echo "FAIL: $*" >&2; exit 1; }
+pass() { echo "ok: $*"; }
+
+# Generate a valid P-256 public key in base64 SPKI form.
+./build/desknock-keygen --private "$TMP/priv.pem" --public "$TMP/pub.pem" > "$TMP/keygen.out"
+PUB=$(sed -n 's/^public_key_b64 = //p' "$TMP/keygen.out" | head -1)
+[ -n "$PUB" ] || fail "could not parse generated public key"
+
+make_fixture_arch() {
+    cat > "$1" <<'EOP'
+#%PAM-1.0
+
+auth       required                    pam_faillock.so      preauth
+-auth      [success=2 default=ignore]  pam_systemd_home.so
+auth       [success=1 default=bad]     pam_unix.so          try_first_pass nullok
+auth       [default=die]               pam_faillock.so      authfail
+auth       optional                    pam_permit.so
+auth       required                    pam_env.so
+auth       required                    pam_faillock.so      authsucc
+
+account    required                    pam_unix.so
+EOP
+}
+
+# --- 1. Arch-style PAM apply, idempotency, restore ---
+PAM1="$TMP/system-auth"
+CONF1="$TMP/pam_desknock.conf"
+BK1="$TMP/backups"
+make_fixture_arch "$PAM1"
+cp "$PAM1" "$TMP/system-auth.orig"
+
+./build/desknock-setup --yes --skip-test --force \
+    --phone-ip 127.0.0.1 --public-key-b64 "$PUB" \
+    --conf "$CONF1" --pam-auth "$PAM1" --backup-dir "$BK1" > "$TMP/apply1.out"
+grep -q 'pam_desknock.so' "$PAM1" || fail "PAM fixture not patched"
+grep -q '\[success=2 default=ignore\]  pam_desknock.so' "$PAM1" || fail "desk skip count wrong"
+grep -q '\-auth      \[success=3 default=ignore\]  pam_systemd_home.so' "$PAM1" || fail "systemd_home skip count not bumped"
+[ "$(grep -c pam_desknock.so "$PAM1")" -eq 1 ] || fail "duplicate desknock line"
+grep -q 'phone_ip = 127.0.0.1' "$CONF1" || fail "config missing phone_ip"
+grep -q 'max_extra_taps = 2' "$CONF1" || fail "config missing max_extra_taps"
+[ "$(stat -c %a "$CONF1")" = "640" ] || fail "config mode is not 0640"
+[ -d "$BK1" ] && [ -f "$BK1/LATEST" ] || fail "backup not created"
+pass "arch-style apply"
+
+./build/desknock-setup --yes --skip-test --force \
+    --phone-ip 127.0.0.1 --public-key-b64 "$PUB" \
+    --conf "$CONF1" --pam-auth "$PAM1" --backup-dir "$BK1" > "$TMP/apply2.out"
+grep -q 'Already configured; nothing to change' "$TMP/apply2.out" || fail "idempotent rerun did not report no-op"
+[ "$(grep -c pam_desknock.so "$PAM1")" -eq 1 ] || fail "idempotent rerun duplicated line"
+pass "idempotent rerun"
+
+./build/desknock-setup --restore --backup-dir "$BK1" > "$TMP/restore.out"
+cmp -s "$PAM1" "$TMP/system-auth.orig" || fail "PAM restore not byte-identical"
+[ ! -e "$CONF1" ] || fail "config not removed on restore after create"
+pass "restore"
+
+# --- 2. Dry run does not modify files ---
+PAM2="$TMP/common-auth"
+CONF2="$TMP/pam_desknock2.conf"
+BK2="$TMP/backups2"
+cp "$PAM1" "$PAM2"
+cp "$PAM2" "$TMP/common-auth.orig"
+./build/desknock-setup --yes --skip-test --force --dry-run \
+    --phone-ip 127.0.0.1 --public-key-b64 "$PUB" \
+    --conf "$CONF2" --pam-auth "$PAM2" --backup-dir "$BK2" > "$TMP/dry.out"
+cmp -s "$PAM2" "$TMP/common-auth.orig" || fail "dry run modified PAM file"
+[ ! -e "$CONF2" ] || fail "dry run wrote config"
+pass "dry run"
+
+# --- 3. Debian-style common-auth skip logic ---
+cat > "$PAM2" <<'EOP'
+#%PAM-1.0
+auth    [success=1 default=ignore]  pam_unix.so nullok
+auth    requisite                   pam_deny.so
+auth    required                    pam_permit.so
+EOP
+cp "$PAM2" "$TMP/common-auth.orig"
+./build/desknock-setup --yes --skip-test --force \
+    --phone-ip 127.0.0.1 --public-key-b64 "$PUB" \
+    --conf "$CONF2" --pam-auth "$PAM2" --backup-dir "$BK2" > "$TMP/debian.out"
+grep -Eq '^auth[[:space:]]+\[success=2 default=ignore\][[:space:]]+pam_desknock\.so' "$PAM2" || fail "debian-style desk skip count wrong"
+head -1 "$PAM2" >/dev/null
+# desk line must precede pam_unix
+awk '/pam_desknock.so/{d=NR} /pam_unix.so/{u=NR} END{exit !(d && u && d<u)}' "$PAM2" || fail "desk line not before pam_unix"
+./build/desknock-setup --restore --backup-dir "$BK2" > /dev/null
+cmp -s "$PAM2" "$TMP/common-auth.orig" || fail "debian restore failed"
+pass "debian-style skip logic + restore"
+
+# --- 4. Interactive line wizard with piped input ---
+PAM3="$TMP/login-auth"
+CONF3="$TMP/interactive.conf"
+BK3="$TMP/backups3"
+make_fixture_arch "$PAM3"
+cp "$PAM3" "$TMP/login-auth.orig"
+printf '127.0.0.1\n%s\nn\ny\n' "$PUB" | \
+    ./build/desknock-setup --skip-test --force \
+    --conf "$CONF3" --pam-auth "$PAM3" --backup-dir "$BK3" > "$TMP/interactive.out"
+grep -q 'pam_desknock.so' "$PAM3" || fail "interactive wizard did not patch PAM"
+grep -q 'phone_ip = 127.0.0.1' "$CONF3" || fail "interactive wizard did not write config"
+pass "interactive wizard"
+
+# --- 5. Invalid key is rejected ---
+if ./build/desknock-setup --yes --skip-test --force \
+    --phone-ip 127.0.0.1 --public-key-b64 'AAAA' \
+    --conf "$TMP/bad.conf" --pam-auth "$PAM3" --backup-dir "$BK3" \
+    > "$TMP/bad.out" 2>&1; then
+    fail "invalid public key was accepted"
+fi
+grep -q 'Public key error' "$TMP/bad.out" || fail "invalid key error message missing"
+pass "invalid key rejected"
+
+# --- 6. status command ---
+./build/desknock-setup --status --conf "$CONF3" --pam-auth "$PAM3" \
+    --backup-dir "$BK3" > "$TMP/status.out"
+grep -q 'phone:  127.0.0.1' "$TMP/status.out" || fail "status missing phone info"
+grep -q 'pam_desknock configured' "$TMP/status.out" || fail "status missing PAM state"
+pass "status"
+
+echo "test_setup: all checks passed"
