@@ -2904,7 +2904,7 @@ static void usage(FILE *f)
             "  --no-discover            Skip automatic mDNS discovery in the wizard\n"
             "  --no-tui                 Force plain line-based UI even on a TTY\n"
             "  --pair-ip IP             Local IPv4 address to put in the --pair QR (default: auto)\n"
-            "  --pair-port PORT         UDP port to listen on during --pair (default: ephemeral)\n"
+            "  --pair-port PORT         UDP port to listen on during --pair (default: 47654)\n"
             "  --pair-timeout SEC       Seconds to wait for the phone during --pair (default: 120)\n"
             "  --help                   Show this help\n");
 }
@@ -3353,7 +3353,7 @@ int main(int argc, char **argv)
     int yes = 0, dry_run = 0, skip_test = 0, force = 0, debug = 0;
     int no_discover = 0;
     int pair_timeout = 120;
-    uint16_t pair_port = 0;
+    uint16_t pair_port = DK_DEFAULT_PAIR_PORT;
     const char *pair_ip = NULL;
     const char *conf_path = DK_DEFAULT_CONF;
     const char *pam_opt = NULL;

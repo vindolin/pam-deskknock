@@ -11,6 +11,7 @@
  *   Signed bytes: "deskknock-pair/v1\n" || nonce[32] || SPKI DER
  *   Phone reply JSON: {"v":1,"type":"pair","nonce":..,"pub":..,"port":..,"sig":..}
  */
+#define DK_DEFAULT_PAIR_PORT 47654
 #define DK_PAIR_QR_TAG "DKPAIR1"
 #define DK_PAIR_DOMAIN "deskknock-pair/v1\n"
 #define DK_PAIR_DOMAIN_LEN (sizeof(DK_PAIR_DOMAIN) - 1U)
