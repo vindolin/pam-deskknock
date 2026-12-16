@@ -114,8 +114,8 @@ class MainActivity : Activity() {
             setTextIsSelectable(true)
             // Fixed-height info block so running/stopped status wrapping never
             // shifts the Start/Stop button row vertically.
-            minLines = 6
-            maxLines = 6
+            minLines = 4
+            maxLines = 4
             ellipsize = TextUtils.TruncateAt.END
         }
         root.addView(infoView)
