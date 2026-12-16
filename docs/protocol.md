@@ -121,7 +121,12 @@ ignored if invalid; the session expires after `--pair-timeout` seconds
 signing domain (`pam_deskknock/v1\n`) to prevent cross-protocol replay.
 
 `--pair-ip IP` overrides the advertised local IPv4 address (otherwise the
-first usable LAN IPv4 is auto-detected). The QR code is rendered with
+first usable physical LAN IPv4 is auto-detected). `--pair-port PORT` fixes the
+UDP listen port (default ephemeral) so a host firewall rule can be opened for
+it; the phone's reply is an unsolicited inbound UDP packet and will be dropped
+by default-deny firewalls such as ufw (allow the port from the LAN and run
+`sudo ufw reload` to apply the new rule to the active ruleset). The QR code is
+rendered with
 libqrencode using ANSI white-background/black-module half blocks.
 
 ## 3. Error (Android → Linux)

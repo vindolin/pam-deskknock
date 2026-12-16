@@ -226,6 +226,15 @@ A debug APK built during this session is at `dist/DeskKnock-debug.apk`.
    key fingerprint shown by the wizard with the one under the public key in
    the app and confirm only if they match exactly. On a shared LAN, also set
    the Linux host IP(s) as the allowed peers in the app.
+   **Firewall note for QR pairing:** the phone sends an unsolicited inbound UDP
+   packet to the Linux pairing port (unlike normal authentication, where Linux
+   initiates outbound UDP and the reply is conntrack-allowed). If a host
+   firewall is enabled, allow the pairing port from the LAN, preferably with a
+   fixed port, e.g. run `deskknock-setup --pair --pair-port 47654` and
+   `sudo ufw allow from 192.168.178.0/24 to any port 47654 proto udp` followed
+   by `sudo ufw reload` (ufw may not apply a new rule to the active ruleset
+   until reloaded); remove the temporary rule afterwards if desired. The
+   pairing port can be ephemeral by default or fixed with `--pair-port`.
 4. Start the listener in the app (**Start listening**). Keep the notification
    service running; disable battery optimization for DeskKnock if your phone
    aggressively kills background apps. The phone can be locked and resting on
