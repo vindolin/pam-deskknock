@@ -159,7 +159,10 @@ AndroidX or other runtime dependencies):
   `sensor_unavailable`, `busy`, `internal_error`.
 - `DeskKnockService.kt` — foreground service (`connectedDevice` type) with a
   partial wake lock so the listener and sensor work while the screen is locked;
-  notification has a Stop action.
+  notification has a Stop action. Starting the listener persists an auto-start
+  preference; explicit Stop clears it.
+- `BootReceiver.kt` — restarts the foreground listener after
+  `BOOT_COMPLETED` or app update when auto-start was enabled.
 - `MainActivity.kt` — programmatic setup UI: start/stop listener, phone LAN IP
   display, public key display, Copy key / Copy config snippet buttons (snippet
   includes `phone_ip`, `phone_port`, `public_key_b64`), and key regeneration.
@@ -296,6 +299,9 @@ also useful for a firewall/packet-path check before relying on the phone.
   configurable if your desk/keyboard coupling is noisier.
 - **Phone key changed:** after “New key” in the app, update the Linux config;
   the old key stops working immediately.
-- **Android service stops:** disable battery optimization for DeskKnock and
-  keep the ongoing notification; Android 13+ requires notification permission
-  to display it, and Android 14+ uses the `connectedDevice` foreground type.
+- **Android service stops:** disable battery optimization/allow Autostart for
+  DeskKnock (especially on MIUI/HyperOS) and keep the ongoing notification;
+  Android 13+ requires notification permission to display it, and Android 14+
+  uses the `connectedDevice` foreground type. After a reboot the listener
+  restarts automatically if it was running when the phone shut down; press
+  Stop in the app to disable auto-start.

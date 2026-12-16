@@ -28,6 +28,7 @@ class DeskKnockService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> {
+                setAutoStart(false)
                 stopServer()
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
@@ -47,6 +48,7 @@ class DeskKnockService : Service() {
 
     private fun startServer() {
         if (server != null) return
+        setAutoStart(true)
         lastStatus = "Starting listener..."
         postForegroundNotification(lastStatus)
         running = true
@@ -62,6 +64,13 @@ class DeskKnockService : Service() {
         }
         server = srv
         srv.start()
+    }
+
+    private fun setAutoStart(enabled: Boolean) {
+        getSharedPreferences(BootReceiver.PREFS_NAME, MODE_PRIVATE)
+            .edit()
+            .putBoolean(BootReceiver.KEY_AUTO_START, enabled)
+            .apply()
     }
 
     private fun stopServer() {
