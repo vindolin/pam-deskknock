@@ -43,7 +43,7 @@ $(BUILD)/libdesknock.a: $(LIB_OBJS)
 	$(AR) rcs $@ $^
 
 $(BUILD)/pam_desknock.so: $(PAM_OBJ) $(BUILD)/libdesknock.a
-	$(CC) -shared -Wl,-z,relro -Wl,-z,now -o $@ $(PAM_OBJ) $(BUILD)/libdesknock.a $(CRYPTO_LIBS)
+	$(CC) -shared -Wl,-z,relro -Wl,-z,now -o $@ $(PAM_OBJ) $(BUILD)/libdesknock.a $(CRYPTO_LIBS) -lpam
 
 $(BUILD)/desknock-keygen: tools/desknock_keygen.c $(BUILD)/libdesknock.a | $(BUILD)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) -o $@ $< $(BUILD)/libdesknock.a $(CRYPTO_LIBS)

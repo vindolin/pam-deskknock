@@ -6,6 +6,7 @@
 
 #include <security/pam_appl.h>
 #include <security/pam_modules.h>
+#include <security/pam_ext.h>
 
 #include <stdarg.h>
 #include <stdio.h>
@@ -42,7 +43,6 @@ static int split_arg(const char *arg, const char **key, size_t *key_len,
 PAM_DESKNOCK_EXPORT int pam_sm_authenticate(pam_handle_t *pamh, int flags,
                                             int argc, const char **argv)
 {
-    (void)pamh;
     (void)flags;
     openlog("pam_desknock", LOG_PID, LOG_AUTHPRIV);
     dk_log_set_handler(pam_log_handler);
@@ -126,6 +126,12 @@ PAM_DESKNOCK_EXPORT int pam_sm_authenticate(pam_handle_t *pamh, int flags,
         dk_capture_free(cap);
         goto out;
     }
+
+    /* Show a visible prompt in the PAM conversation while taps are captured.
+     * Some display managers/lockscreens ignore PAM_TEXT_INFO, but terminals
+     * (sudo, login, su, TTY) display it. */
+    if (pam_info(pamh, "who's there?") != PAM_SUCCESS)
+        dk_log(DK_LOG_DEBUG, "pam_info(\"who's there?\") was not delivered");
 
     dk_session_result_t res;
     if (dk_session_run(&cfg, cap, &res, cfg.debug) != 0) {
