@@ -2851,6 +2851,7 @@ static void usage(FILE *f)
             "  sudo deskknock-setup [options]           interactive setup wizard\n"
             "  deskknock-setup --status [options]       show installed state\n"
             "  deskknock-setup --test [--conf FILE]     run one live tap test\n"
+            "  deskknock-setup --try [options]          test a key/phone with a live tap test (no writes)\n"
             "  sudo deskknock-setup --restore           restore latest PAM/config backup\n"
             "\n"
             "Options:\n"
@@ -2988,6 +2989,39 @@ static int do_status(const char *conf_path, const char *pam_opt,
     return 0;
 }
 
+static int do_try(const char *conf_path, const override_t *ov, size_t nov,
+                  int debug)
+{
+    dk_config_t cfg;
+    char err[256] = { 0 };
+    if (load_existing_config(conf_path, &cfg) != 0)
+        dk_config_init(&cfg);
+    if (debug)
+        cfg.debug = 1;
+    char oerr[128] = { 0 };
+    if (apply_overrides(&cfg, ov, nov, oerr, sizeof(oerr)) != 0) {
+        ui_error_msg("Option error: %s", oerr);
+        return 2;
+    }
+    if (dk_config_validate(&cfg, err, sizeof(err)) != 0) {
+        ui_error_msg("Configuration error: %s", err);
+        return 2;
+    }
+    if (validate_pubkey(&cfg, err, sizeof(err)) != 0) {
+        ui_error_msg("Public key error: %s", err);
+        return 2;
+    }
+    dk_log_set_debug(cfg.debug);
+    if (!g_ui.active) {
+        char fp[64] = { 0 };
+        if (config_key_fingerprint(&cfg, fp, sizeof(fp)) == 0)
+            printf("Key fingerprint: %s\n", fp);
+        fflush(stdout);
+    }
+    ui_set_step(5, "Live test");
+    return ui_run_live_test(&cfg) == 0 ? 0 : 1;
+}
+
 static int do_test(const char *conf_path)
 {
     dk_config_t cfg;
@@ -3011,7 +3045,7 @@ static int do_test(const char *conf_path)
 
 int main(int argc, char **argv)
 {
-    int mode_status = 0, mode_test = 0, mode_restore = 0, mode_discover = 0;
+    int mode_status = 0, mode_test = 0, mode_try = 0, mode_restore = 0, mode_discover = 0;
     int yes = 0, dry_run = 0, skip_test = 0, force = 0, debug = 0;
     int no_discover = 0;
     const char *conf_path = DK_DEFAULT_CONF;
@@ -3030,6 +3064,8 @@ int main(int argc, char **argv)
             mode_status = 1;
         } else if (strcmp(a, "--test") == 0) {
             mode_test = 1;
+        } else if (strcmp(a, "--try") == 0) {
+            mode_try = 1;
         } else if (strcmp(a, "--restore") == 0) {
             mode_restore = 1;
         } else if (strcmp(a, "--yes") == 0) {
@@ -3084,9 +3120,10 @@ int main(int argc, char **argv)
         }
     }
 
-    if (mode_status + mode_test + (int)mode_restore + mode_discover > 1) {
+    if (mode_status + mode_test + mode_try + (int)mode_restore +
+            mode_discover > 1) {
         fprintf(stderr,
-                "Use only one of --status, --test, --restore, --discover\n");
+                "Use only one of --status, --test, --try, --restore, --discover\n");
         return 2;
     }
     if (mode_discover)
@@ -3106,6 +3143,8 @@ int main(int argc, char **argv)
         return do_status(conf_path, pam_opt, backup_root);
     if (mode_test)
         return do_test(conf_path);
+    if (mode_try)
+        return do_try(conf_path, ov, nov, debug);
 
     dk_log_set_debug(debug);
     dk_config_t cfg;

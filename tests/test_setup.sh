@@ -208,7 +208,17 @@ fi
 grep -q 'key file' "$TMP/keybad.out" || fail "missing key file rejection message"
 pass "untrusted key path rejected"
 
-# --- 11. ncurses TUI smoke test via PTY ---
+# --- 11. --try validates options without requiring an existing config ---
+if ./build/deskknock-setup --no-tui --try --conf "$TMP/try-missing.conf" \
+    --phone-ip 127.0.0.1 > "$TMP/trybad.out" 2>&1; then
+    fail "--try accepted a config with no public key"
+fi
+grep -q 'set exactly one of public_key_file or public_key_b64' "$TMP/trybad.out" || \
+    fail "--try missing config error message not shown"
+[ ! -e "$TMP/try-missing.conf" ] || fail "--try created a config file"
+pass "--try validates without writing"
+
+# --- 12. ncurses TUI smoke test via PTY ---
 DK_TEST_PUB="$PUB" python3 tests/test_setup_tui.py
 
 echo "test_setup: all checks passed"

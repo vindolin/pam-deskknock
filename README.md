@@ -290,6 +290,7 @@ the latest one in `LATEST`. Other modes:
 deskknock-setup --status                          # module/config/PAM/backup state
 deskknock-setup --discover                        # list phones advertised via mDNS
 deskknock-setup --test --conf /etc/pam_deskknock.conf
+deskknock-setup --try --phone-ip 192.168.1.50 --public-key-b64 '...'  # live tap test, no writes
 sudo deskknock-setup --restore                    # restore latest PAM + config backup
 deskknock-setup --dry-run --skip-test --force \
     --phone-ip 192.168.1.50 --public-key-b64 '...' \
@@ -300,8 +301,11 @@ Flags for unattended use: `--yes --skip-test --force`, `--conf`, `--pam-auth`,
 `--backup-dir`, `--phone-ip`, `--phone-port`, `--public-key-b64`,
 `--public-key-file`, `--window-ms`, `--tolerance-ms`, `--min-taps`,
 `--max-taps`, `--max-extra-taps`, `--key-code`, `--dry-run`,
-`--no-discover`, `--no-tui`. The `--discover` mode prints discovered phones
-(name, IP:port, model, whether a public key is available) and exits.
+`--no-discover`, `--no-tui`. The `--try` mode runs one live tap test using the
+existing config (if readable) plus any CLI overrides, without reading PAM or
+writing config/PAM/backups, so a key/phone pairing can be tried first. The
+`--discover` mode prints discovered phones (name, IP:port, model, whether a
+public key is available) and exits.
 
 The PAM planner inserts the DeskKnock line before `pam_unix.so`, computes the
 `success=N` skip count from the existing `pam_unix` control (including
