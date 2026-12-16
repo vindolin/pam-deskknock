@@ -11,11 +11,15 @@
 #include "desknock/session.h"
 
 #include <arpa/inet.h>
+#include <curses.h>
 #include <ctype.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
 #include <openssl/evp.h>
+#include <pthread.h>
+#include <signal.h>
+#include <stdatomic.h>
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -976,32 +980,854 @@ static int run_live_test(const dk_config_t *cfg)
     return res.status == DK_OK ? 0 : 1;
 }
 
+
+/* ------------------------------------------------------------------ */
+/* ncurses / line UI layer                                            */
+
+typedef struct {
+    int active;
+    int no_tui;
+    int colors;
+} ui_state_t;
+
+static ui_state_t g_ui;
+
+enum {
+    PAIR_OK = 1,
+    PAIR_FAIL = 2,
+    PAIR_WARN = 3,
+    PAIR_TITLE = 4,
+};
+
+static void ui_log_silent(int level, const char *msg)
+{
+    (void)level;
+    (void)msg;
+}
+
+static void ui_shutdown(void)
+{
+    if (g_ui.active) {
+        g_ui.active = 0;
+        curs_set(0);
+        endwin();
+    }
+}
+
+static void ui_signal_handler(int sig)
+{
+    ui_shutdown();
+    _exit(128 + sig);
+}
+
+static int ui_start(void)
+{
+    if (g_ui.no_tui || !isatty(STDIN_FILENO) || !isatty(STDOUT_FILENO))
+        return 0;
+    const char *term = getenv("TERM");
+    if (!term || strcmp(term, "dumb") == 0)
+        return 0;
+    if (!initscr()) {
+        fprintf(stderr, "cannot initialize ncurses; falling back to line mode\n");
+        return 0;
+    }
+    cbreak();
+    noecho();
+    keypad(stdscr, TRUE);
+    curs_set(0);
+    if (has_colors()) {
+        start_color();
+#if defined(NCURSES_VERSION)
+        use_default_colors();
+        init_pair(PAIR_OK, COLOR_GREEN, -1);
+        init_pair(PAIR_FAIL, COLOR_RED, -1);
+        init_pair(PAIR_WARN, COLOR_YELLOW, -1);
+        init_pair(PAIR_TITLE, COLOR_CYAN, -1);
+        g_ui.colors = 1;
+#else
+        init_pair(PAIR_OK, COLOR_GREEN, COLOR_BLACK);
+        init_pair(PAIR_FAIL, COLOR_RED, COLOR_BLACK);
+        init_pair(PAIR_WARN, COLOR_YELLOW, COLOR_BLACK);
+        init_pair(PAIR_TITLE, COLOR_CYAN, COLOR_BLACK);
+        g_ui.colors = 1;
+#endif
+    }
+    g_ui.active = 1;
+    dk_log_set_handler(ui_log_silent);
+    atexit(ui_shutdown);
+    signal(SIGINT, ui_signal_handler);
+    signal(SIGTERM, ui_signal_handler);
+    return 0;
+}
+
+static attr_t ui_pair_attr(int pair)
+{
+    if (!g_ui.colors)
+        return 0;
+    return COLOR_PAIR(pair);
+}
+
+static int tui_ensure_size(void)
+{
+    for (;;) {
+        if (LINES >= 20 && COLS >= 70)
+            return 0;
+        erase();
+        attron(A_BOLD);
+        mvprintw(LINES / 2, 0, "Terminal too small (need at least 70x20). Resize, or press q to quit.");
+        attroff(A_BOLD);
+        refresh();
+        int ch = getch();
+        if (ch == 'q' || ch == 'Q' || ch == 27)
+            return -1;
+        if (ch == KEY_RESIZE)
+            continue;
+    }
+}
+
+static void tui_header(const char *title)
+{
+    attron(ui_pair_attr(PAIR_TITLE) | A_BOLD);
+    mvhline(0, 0, ' ', COLS);
+    mvprintw(0, 1, "DeskKnock Setup — %s", title);
+    attroff(ui_pair_attr(PAIR_TITLE) | A_BOLD);
+}
+
+static void tui_footer(const char *hint)
+{
+    attron(A_REVERSE);
+    mvhline(LINES - 1, 0, ' ', COLS);
+    mvprintw(LINES - 1, 1, "%s", hint);
+    attroff(A_REVERSE);
+}
+
+static attr_t tui_line_attr(const char *line)
+{
+    if (line[0] == '+')
+        return ui_pair_attr(PAIR_OK);
+    if (line[0] == '-')
+        return ui_pair_attr(PAIR_FAIL);
+    if (strstr(line, "[OK]"))
+        return ui_pair_attr(PAIR_OK);
+    if (strstr(line, "[WARN]"))
+        return ui_pair_attr(PAIR_WARN);
+    if (strstr(line, "[FAIL]"))
+        return ui_pair_attr(PAIR_FAIL);
+    return 0;
+}
+
+/* Wrap text into display lines of at most width columns. */
+static int wrap_text_lines(const char *body, int width, char ***out,
+                           size_t *out_n)
+{
+    if (width < 10)
+        width = 10;
+    size_t cap = 32, n = 0;
+    char **arr = malloc(cap * sizeof(*arr));
+    if (!arr)
+        return -1;
+    const char *p = body ? body : "";
+    while (*p) {
+        const char *nl = strchr(p, '\n');
+        size_t len = nl ? (size_t)(nl - p) : strlen(p);
+        if (len == 0) {
+            if (n == cap) {
+                cap *= 2;
+                char **tmp = realloc(arr, cap * sizeof(*arr));
+                if (!tmp) goto fail;
+                arr = tmp;
+            }
+            arr[n] = strdup("");
+            if (!arr[n]) goto fail;
+            n++;
+            if (!nl)
+                break;
+            p = nl + 1;
+            continue;
+        }
+        size_t off = 0;
+        while (off < len) {
+            size_t chunk = len - off;
+            if (chunk > (size_t)width)
+                chunk = (size_t)width;
+            if (n == cap) {
+                cap *= 2;
+                char **tmp = realloc(arr, cap * sizeof(*arr));
+                if (!tmp) goto fail;
+                arr = tmp;
+            }
+            arr[n] = malloc(chunk + 1);
+            if (!arr[n]) goto fail;
+            memcpy(arr[n], p + off, chunk);
+            arr[n][chunk] = '\0';
+            n++;
+            off += chunk;
+        }
+        if (!nl)
+            break;
+        p = nl + 1;
+    }
+    *out = arr;
+    *out_n = n;
+    return 0;
+fail:
+    for (size_t i = 0; i < n; i++)
+        free(arr[i]);
+    free(arr);
+    return -1;
+}
+
+static int tui_info(const char *title, const char *body, const char *hint,
+                    int allow_quit)
+{
+    int scroll = 0;
+    keypad(stdscr, TRUE);
+    for (;;) {
+        if (tui_ensure_size() != 0)
+            return -1;
+        char **lines = NULL;
+        size_t n = 0;
+        if (wrap_text_lines(body, COLS - 4, &lines, &n) != 0)
+            return -1;
+        int rows = LINES - 3;
+        if (rows < 1)
+            rows = 1;
+        int max_scroll = n > (size_t)rows ? (int)n - rows : 0;
+        if (scroll > max_scroll)
+            scroll = max_scroll;
+        if (scroll < 0)
+            scroll = 0;
+
+        erase();
+        tui_header(title);
+        for (int r = 0; r < rows; r++) {
+            size_t idx = (size_t)(scroll + r);
+            if (idx >= n)
+                break;
+            attr_t at = tui_line_attr(lines[idx]);
+            if (at)
+                attron(at);
+            mvprintw(2 + r, 2, "%s", lines[idx]);
+            if (at)
+                attroff(at);
+        }
+        char foot[256];
+        if (n > (size_t)rows)
+            snprintf(foot, sizeof(foot),
+                     "%s  |  Up/Down or PgUp/PgDn: scroll  Enter: OK%s",
+                     hint, allow_quit ? "  q: cancel" : "");
+        else
+            snprintf(foot, sizeof(foot), "%s%s", hint,
+                     allow_quit ? "  |  q: cancel" : "");
+        tui_footer(foot);
+        refresh();
+
+        for (size_t i = 0; i < n; i++)
+            free(lines[i]);
+        free(lines);
+
+        int ch = getch();
+        if (ch == KEY_UP || ch == 'k') {
+            scroll--;
+        } else if (ch == KEY_DOWN || ch == 'j') {
+            scroll++;
+        } else if (ch == KEY_PPAGE) {
+            scroll -= rows;
+        } else if (ch == KEY_NPAGE || ch == ' ') {
+            scroll += rows;
+        } else if (ch == KEY_HOME || ch == 'g') {
+            scroll = 0;
+        } else if (ch == KEY_END || ch == 'G') {
+            scroll = max_scroll;
+        } else if (ch == '\n' || ch == '\r' || ch == KEY_ENTER) {
+            return 0;
+        } else if (ch == 'q' || ch == 'Q' || ch == 27) {
+            if (allow_quit)
+                return -1;
+            return 0;
+        }
+    }
+}
+
+static int ui_show_info(const char *title, const char *body, const char *hint,
+                        int allow_quit)
+{
+    if (g_ui.active)
+        return tui_info(title, body, hint, allow_quit);
+    fputs(body, stdout);
+    if (body[0] && body[strlen(body) - 1] != '\n')
+        putchar('\n');
+    return 0;
+}
+
+static void ui_error_msg(const char *fmt, ...)
+{
+    char buf[1024];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(buf, sizeof(buf), fmt, ap);
+    va_end(ap);
+    if (g_ui.active) {
+        char msg[1200];
+        snprintf(msg, sizeof(msg), "%s\n", buf);
+        tui_info("Error", msg, "Enter: OK", 0);
+    } else {
+        fprintf(stderr, "%s\n", buf);
+    }
+}
+
+static int tui_input_dialog(const char *title, const char *label,
+                            const char *def, const char *help, char *out,
+                            size_t cap)
+{
+    char buf[2048];
+    snprintf(buf, sizeof(buf), "%s", def ? def : "");
+    size_t len = strlen(buf);
+    size_t cursor = len;
+    size_t view = 0;
+    int help_lines = 0;
+    if (help) {
+        for (const char *p = help; *p; p++)
+            if (*p == '\n')
+                help_lines++;
+        help_lines++;
+    }
+    for (;;) {
+        if (tui_ensure_size() != 0)
+            return -1;
+        int w = COLS - 4;
+        if (w > 110)
+            w = 110;
+        if (w < 40)
+            w = COLS - 2;
+        int h = 8 + help_lines;
+        if (h > LINES - 2)
+            h = LINES - 2;
+        int y = (LINES - h) / 2;
+        int x = (COLS - w) / 2;
+        WINDOW *win = newwin(h, w, y, x);
+        if (!win)
+            return -1;
+        keypad(win, TRUE);
+        curs_set(1);
+
+        werase(win);
+        box(win, 0, 0);
+        wattron(win, A_BOLD);
+        mvwprintw(win, 1, 2, "%s", title);
+        wattroff(win, A_BOLD);
+        mvwprintw(win, 3, 2, "%s", label);
+        if (help) {
+            char *hc = strdup(help);
+            if (hc) {
+                int row = 4;
+                char *save = hc;
+                while (save && *save && row < h - 4) {
+                    char *nl = strchr(save, '\n');
+                    if (nl)
+                        *nl = '\0';
+                    mvwaddnstr(win, row++, 2, save, w - 4);
+                    save = nl ? nl + 1 : NULL;
+                }
+                free(hc);
+            }
+        }
+        int field_row = h - 3;
+        int field_w = w - 4;
+        if (field_w < 1)
+            field_w = 1;
+        if (cursor < view)
+            view = cursor;
+        if (cursor >= view + (size_t)field_w)
+            view = cursor - (size_t)field_w + 1;
+        if (view > len)
+            view = 0;
+        mvwprintw(win, field_row, 1, " ");
+        mvwaddnstr(win, field_row, 2, buf + view, field_w);
+        for (int i = (int)(len > view ? (len - view < (size_t)field_w
+                                              ? len - view
+                                              : (size_t)field_w)
+                                       : 0);
+             i < field_w; i++)
+            mvwaddch(win, field_row, 2 + i, ' ');
+        mvwprintw(win, h - 1, 2,
+                  "Enter: OK  Esc: Cancel  Ctrl-U: clear  ←/→: move cursor");
+        wmove(win, field_row,
+              2 + (int)(cursor >= view ? cursor - view : 0));
+        wrefresh(win);
+
+        int ch = wgetch(win);
+        if (ch == 27) {
+            delwin(win);
+            curs_set(0);
+            return -1;
+        }
+        if (ch == '\n' || ch == '\r' || ch == KEY_ENTER) {
+            snprintf(out, cap, "%s", buf);
+            delwin(win);
+            curs_set(0);
+            return 0;
+        }
+        if (ch == KEY_RESIZE) {
+            delwin(win);
+            curs_set(0);
+            continue;
+        }
+        if (ch == KEY_BACKSPACE || ch == 127 || ch == 8) {
+            if (cursor > 0) {
+                memmove(buf + cursor - 1, buf + cursor, len - cursor + 1);
+                len--;
+                cursor--;
+            }
+            continue;
+        }
+        if (ch == KEY_DC) {
+            if (cursor < len) {
+                memmove(buf + cursor, buf + cursor + 1, len - cursor);
+                len--;
+            }
+            continue;
+        }
+        if (ch == KEY_LEFT) {
+            if (cursor > 0)
+                cursor--;
+            continue;
+        }
+        if (ch == KEY_RIGHT) {
+            if (cursor < len)
+                cursor++;
+            continue;
+        }
+        if (ch == KEY_HOME) {
+            cursor = 0;
+            continue;
+        }
+        if (ch == KEY_END) {
+            cursor = len;
+            continue;
+        }
+        if (ch == 21) { /* Ctrl-U */
+            buf[0] = '\0';
+            len = 0;
+            cursor = 0;
+            view = 0;
+            continue;
+        }
+        if (ch >= 32 && ch < 256 && len + 1 < cap) {
+            if (len + 1 >= sizeof(buf))
+                continue;
+            memmove(buf + cursor + 1, buf + cursor, len - cursor + 1);
+            buf[cursor++] = (char)ch;
+            len++;
+        }
+    }
+}
+
+static int ui_input(const char *title, const char *label, const char *def,
+                    const char *help, char *out, size_t cap)
+{
+    if (g_ui.active)
+        return tui_input_dialog(title, label, def, help, out, cap);
+    return prompt_line(label, def, out, cap);
+}
+
+static int tui_yesno(const char *title, const char *question, int default_yes)
+{
+    int sel = default_yes ? 0 : 1;
+    for (;;) {
+        if (tui_ensure_size() != 0)
+            return -1;
+        int w = COLS - 4;
+        if (w > 78)
+            w = 78;
+        int h = 9;
+        int y = (LINES - h) / 2;
+        int x = (COLS - w) / 2;
+        WINDOW *win = newwin(h, w, y, x);
+        if (!win)
+            return -1;
+        keypad(win, TRUE);
+        werase(win);
+        box(win, 0, 0);
+        wattron(win, A_BOLD);
+        mvwprintw(win, 1, 2, "%s", title);
+        wattroff(win, A_BOLD);
+        char **ql = NULL;
+        size_t qn = 0;
+        if (wrap_text_lines(question, w - 4, &ql, &qn) != 0) {
+            delwin(win);
+            return -1;
+        }
+        for (size_t i = 0; i < qn && (int)i < 3; i++)
+            mvwprintw(win, 3 + (int)i, 2, "%s", ql[i]);
+        for (size_t i = 0; i < qn; i++)
+            free(ql[i]);
+        free(ql);
+        int by = h - 3;
+        int bx = w / 2 - 10;
+        if (sel == 0) {
+            wattron(win, A_REVERSE);
+            mvwprintw(win, by, bx, " [ Yes ] ");
+            wattroff(win, A_REVERSE);
+            mvwprintw(win, by, bx + 12, " [ No ] ");
+        } else {
+            mvwprintw(win, by, bx, " [ Yes ] ");
+            wattron(win, A_REVERSE);
+            mvwprintw(win, by, bx + 12, " [ No ] ");
+            wattroff(win, A_REVERSE);
+        }
+        mvwprintw(win, h - 1, 2, "←/→ or y/n: choose   Enter: confirm   Esc: cancel");
+        wrefresh(win);
+        int ch = wgetch(win);
+        delwin(win);
+        if (ch == 27)
+            return -1;
+        if (ch == 'y' || ch == 'Y')
+            return 1;
+        if (ch == 'n' || ch == 'N')
+            return 0;
+        if (ch == KEY_LEFT || ch == KEY_RIGHT || ch == '\t')
+            sel = 1 - sel;
+        else if (ch == '\n' || ch == '\r' || ch == KEY_ENTER)
+            return sel == 0;
+        else if (ch == KEY_RESIZE)
+            continue;
+    }
+}
+
+static int ui_yesno(const char *title, const char *question, int default_yes)
+{
+    if (g_ui.active)
+        return tui_yesno(title, question, default_yes);
+    return prompt_yesno(question, default_yes);
+}
+
+static int tui_menu(const char *title, const char *question,
+                    const char *const *items, int n, int initial)
+{
+    int sel = initial < 0 || initial >= n ? 0 : initial;
+    int top = 0;
+    for (;;) {
+        if (tui_ensure_size() != 0)
+            return -1;
+        int rows = LINES - 7;
+        if (rows < 1)
+            rows = 1;
+        if (sel < top)
+            top = sel;
+        if (sel >= top + rows)
+            top = sel - rows + 1;
+        erase();
+        tui_header(title);
+        mvprintw(2, 2, "%s", question);
+        for (int r = 0; r < rows; r++) {
+            int idx = top + r;
+            if (idx >= n)
+                break;
+            if (idx == sel)
+                attron(A_REVERSE);
+            mvprintw(4 + r, 2, "%s %s", idx == sel ? ">" : " ", items[idx]);
+            if (idx == sel)
+                attroff(A_REVERSE);
+        }
+        if (n > rows)
+            tui_footer("Up/Down: select   Enter: choose   Esc: cancel   (list scrolls)");
+        else
+            tui_footer("Up/Down or j/k: select   Enter: choose   Esc: cancel");
+        refresh();
+        int ch = getch();
+        if (ch == KEY_UP || ch == 'k') {
+            if (sel > 0)
+                sel--;
+        } else if (ch == KEY_DOWN || ch == 'j') {
+            if (sel + 1 < n)
+                sel++;
+        } else if (ch == KEY_HOME || ch == 'g') {
+            sel = 0;
+        } else if (ch == KEY_END || ch == 'G') {
+            sel = n - 1;
+        } else if (ch == '\n' || ch == '\r' || ch == KEY_ENTER) {
+            return sel;
+        } else if (ch == 27 || ch == 'q' || ch == 'Q') {
+            return -1;
+        }
+    }
+}
+
+static int ui_menu(const char *title, const char *question,
+                   const char *const *items, int n, int initial)
+{
+    if (g_ui.active)
+        return tui_menu(title, question, items, n, initial);
+    printf("\n%s\n%s\n", title, question);
+    for (int i = 0; i < n; i++)
+        printf("  %d) %s\n", i + 1, items[i]);
+    for (;;) {
+        char buf[32];
+        if (prompt_line("Choice", "1", buf, sizeof(buf)) != 0)
+            return -1;
+        char *end = NULL;
+        long v = strtol(buf, &end, 10);
+        if (end && *end == '\0' && v >= 1 && v <= n)
+            return (int)v - 1;
+        printf("Invalid choice.\n");
+    }
+}
+
+/* Live test worker for the TUI progress screen. */
+typedef struct {
+    const dk_config_t *cfg;
+    dk_capture_t *cap;
+    dk_session_result_t res;
+    int rc;
+    atomic_int done;
+} live_job_t;
+
+static void *live_worker(void *arg)
+{
+    live_job_t *j = arg;
+    j->rc = dk_session_run(j->cfg, j->cap, &j->res, j->cfg->debug);
+    atomic_store(&j->done, 1);
+    return NULL;
+}
+
+static uint64_t ui_mono_ms(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * 1000ULL + (uint64_t)ts.tv_nsec / 1000000ULL;
+}
+
+static int tui_live_test(const dk_config_t *cfg)
+{
+    if (tui_ensure_size() != 0)
+        return -1;
+    dk_capture_t *cap = dk_capture_create(cfg->key_code);
+    if (!cap) {
+        ui_error_msg("Out of memory");
+        return -1;
+    }
+    int ndev = dk_capture_open_devices(cap, 0);
+    if (ndev <= 0) {
+        dk_capture_free(cap);
+        ui_error_msg("No readable /dev/input/event* devices support key_code %u.\n"
+                     "Run as root or add the user to the 'input' group.",
+                     (unsigned)cfg->key_code);
+        return -1;
+    }
+
+    live_job_t job;
+    memset(&job, 0, sizeof(job));
+    job.cfg = cfg;
+    job.cap = cap;
+    atomic_init(&job.done, 0);
+    pthread_t th;
+    if (pthread_create(&th, NULL, live_worker, &job) != 0) {
+        dk_capture_free(cap);
+        ui_error_msg("Cannot start capture worker");
+        return -1;
+    }
+
+    uint64_t start = ui_mono_ms();
+    uint64_t window_end = start + (uint64_t)cfg->window_ms;
+    for (;;) {
+        if (tui_ensure_size() != 0) {
+            pthread_join(th, NULL);
+            dk_capture_free(cap);
+            return -1;
+        }
+        uint64_t now = ui_mono_ms();
+        int done = atomic_load(&job.done);
+        erase();
+        tui_header("Live tap test");
+        mvprintw(2, 2, "Phone: %s:%u   (window %u ms)", cfg->phone_ip,
+                 (unsigned)cfg->phone_port, (unsigned)cfg->window_ms);
+        attron(A_BOLD);
+        mvprintw(4, 2, "Tap Right Ctrl 4-5 times firmly on the desk (~200 ms apart).");
+        attroff(A_BOLD);
+        if (now < window_end) {
+            uint64_t remain = window_end - now;
+            int barw = COLS - 24;
+            if (barw > 60)
+                barw = 60;
+            if (barw < 10)
+                barw = 10;
+            uint64_t elapsed = now - start;
+            int filled = (int)((elapsed * (uint64_t)barw) / cfg->window_ms);
+            if (filled > barw)
+                filled = barw;
+            mvprintw(6, 2, "Capturing... %.1f s remaining", remain / 1000.0);
+            move(8, 2);
+            attron(ui_pair_attr(PAIR_OK));
+            for (int i = 0; i < barw; i++)
+                addch(i < filled ? '#' : '-');
+            attroff(ui_pair_attr(PAIR_OK));
+        } else if (!done) {
+            mvprintw(6, 2, "Capture window complete — waiting for phone response...");
+        } else {
+            mvprintw(6, 2, "Response received.");
+        }
+        tui_footer("Please tap the configured key now; do not close this window");
+        refresh();
+        if (done)
+            break;
+        napms(50);
+    }
+    pthread_join(th, NULL);
+    dk_capture_free(cap);
+
+    char body[2048];
+    char lin[256] = "", pho[256] = "";
+    size_t lo = 0, po = 0;
+    for (size_t i = 0; i < job.res.linux_count && lo + 16 < sizeof(lin); i++)
+        lo += (size_t)snprintf(lin + lo, sizeof(lin) - lo, "%s%u",
+                               i ? "," : "", job.res.linux_deltas[i]);
+    for (size_t i = 0; i < job.res.phone_count && po + 16 < sizeof(pho); i++)
+        po += (size_t)snprintf(pho + po, sizeof(pho) - po, "%s%u",
+                               i ? "," : "", job.res.phone_deltas[i]);
+    snprintf(body, sizeof(body),
+             "Linux deltas: [%s]\nPhone deltas: [%s]\n%s\n%s\n",
+             lin, pho,
+             job.res.status == DK_OK ? "[OK]   PASS — would authenticate"
+                                     : "[FAIL] Proof not accepted",
+             job.res.detail);
+    if (job.res.status != DK_OK && job.res.worst_diff_ms) {
+        size_t l = strlen(body);
+        snprintf(body + l, sizeof(body) - l,
+                 "Worst interval difference: %u ms (tolerance %u ms)\n",
+                 job.res.worst_diff_ms, (unsigned)cfg->tolerance_ms);
+    }
+    int interrupted = (job.rc != 0);
+    if (interrupted && job.res.status == DK_OK) {
+        tui_info("Live test result", "Internal session error.\n", "Enter: OK", 0);
+        return -1;
+    }
+    tui_info("Live test result", body, "Enter: continue", 0);
+    return job.res.status == DK_OK ? 0 : 1;
+}
+
+static int ui_run_live_test(const dk_config_t *cfg)
+{
+    if (g_ui.active)
+        return tui_live_test(cfg);
+    return run_live_test(cfg);
+}
+
+/* TUI form for all advanced options. */
+static void tui_edit_options(dk_config_t *cfg)
+{
+    const char *keys[] = {
+        "phone_port", "window_ms", "tolerance_ms", "min_taps", "max_taps",
+        "max_extra_taps", "response_grace_ms", "retransmit_ms", "retries",
+        "key_code", "debug",
+    };
+    const size_t nkeys = sizeof(keys) / sizeof(keys[0]);
+    int sel = 0;
+    char items[16][160];
+    for (;;) {
+        for (size_t i = 0; i < nkeys; i++) {
+            if (i == 0)
+                snprintf(items[i], sizeof(items[i]), "phone_port = %u",
+                         (unsigned)cfg->phone_port);
+            else if (i == 1)
+                snprintf(items[i], sizeof(items[i]), "window_ms = %u",
+                         (unsigned)cfg->window_ms);
+            else if (i == 2)
+                snprintf(items[i], sizeof(items[i]), "tolerance_ms = %u",
+                         (unsigned)cfg->tolerance_ms);
+            else if (i == 3)
+                snprintf(items[i], sizeof(items[i]), "min_taps = %u",
+                         (unsigned)cfg->min_taps);
+            else if (i == 4)
+                snprintf(items[i], sizeof(items[i]), "max_taps = %u",
+                         (unsigned)cfg->max_taps);
+            else if (i == 5)
+                snprintf(items[i], sizeof(items[i]), "max_extra_taps = %u",
+                         (unsigned)cfg->max_extra_taps);
+            else if (i == 6)
+                snprintf(items[i], sizeof(items[i]), "response_grace_ms = %u",
+                         (unsigned)cfg->response_grace_ms);
+            else if (i == 7)
+                snprintf(items[i], sizeof(items[i]), "retransmit_ms = %u",
+                         (unsigned)cfg->retransmit_ms);
+            else if (i == 8)
+                snprintf(items[i], sizeof(items[i]), "retries = %u",
+                         (unsigned)cfg->retries);
+            else if (i == 9)
+                snprintf(items[i], sizeof(items[i]), "key_code = %u",
+                         (unsigned)cfg->key_code);
+            else
+                snprintf(items[i], sizeof(items[i]), "debug = %s",
+                         cfg->debug ? "true" : "false");
+        }
+        snprintf(items[nkeys], sizeof(items[nkeys]), "Done — save options");
+        const char *ptrs[16];
+        for (size_t i = 0; i <= nkeys; i++)
+            ptrs[i] = items[i];
+        int choice = tui_menu("Advanced options",
+                              "Select a field to edit, or Done to continue:",
+                              ptrs, (int)nkeys + 1, sel);
+        if (choice < 0)
+            return;
+        sel = choice;
+        if ((size_t)choice == nkeys)
+            return;
+        if ((size_t)choice == nkeys - 1) {
+            int d = ui_yesno("Debug logging", "Enable debug logging?", cfg->debug);
+            if (d >= 0)
+                cfg->debug = d;
+            continue;
+        }
+        char cur[64] = "";
+        switch (choice) {
+        case 0: snprintf(cur, sizeof(cur), "%u", (unsigned)cfg->phone_port); break;
+        case 1: snprintf(cur, sizeof(cur), "%u", (unsigned)cfg->window_ms); break;
+        case 2: snprintf(cur, sizeof(cur), "%u", (unsigned)cfg->tolerance_ms); break;
+        case 3: snprintf(cur, sizeof(cur), "%u", (unsigned)cfg->min_taps); break;
+        case 4: snprintf(cur, sizeof(cur), "%u", (unsigned)cfg->max_taps); break;
+        case 5: snprintf(cur, sizeof(cur), "%u", (unsigned)cfg->max_extra_taps); break;
+        case 6: snprintf(cur, sizeof(cur), "%u", (unsigned)cfg->response_grace_ms); break;
+        case 7: snprintf(cur, sizeof(cur), "%u", (unsigned)cfg->retransmit_ms); break;
+        case 8: snprintf(cur, sizeof(cur), "%u", (unsigned)cfg->retries); break;
+        default: snprintf(cur, sizeof(cur), "%u", (unsigned)cfg->key_code); break;
+        }
+        char val[128];
+        if (ui_input("Edit option", keys[choice], cur, NULL, val, sizeof(val)) != 0)
+            continue;
+        char oerr[128] = { 0 };
+        if (dk_config_set_option(cfg, keys[choice], val, oerr, sizeof(oerr)) != 0)
+            ui_error_msg("%s", oerr);
+    }
+}
+
+
 /* ------------------------------------------------------------------ */
 /* preflight output                                                   */
 
-static void print_preflight(const char *conf_path, const char *pam_path,
-                            int pam_detected, const char *backup_root,
-                            const dk_config_t *cfg, char *module_path,
-                            int *ndev_out)
+static void build_preflight_text(sbuf_t *sb, const char *conf_path,
+                                    const char *pam_path, int pam_detected,
+                                    const char *backup_root,
+                                    const dk_config_t *cfg,
+                                    const char *module_path, int *ndev_out)
 {
-    printf("\n=== Preflight ===\n");
+    sb_appendf(sb, "=== Preflight ===\n");
     if (geteuid() == 0)
-        printf("[OK]   Running as root\n");
+        sb_appendf(sb, "[OK]   Running as root\n");
     else
-        printf("[WARN] Running as uid %u (writes to system paths need root)\n",
-               (unsigned)geteuid());
+        sb_appendf(sb, "[WARN] Running as uid %u (writes to system paths need root)\n",
+                   (unsigned)geteuid());
     if (module_path[0])
-        printf("[OK]   PAM module: %s\n", module_path);
+        sb_appendf(sb, "[OK]   PAM module: %s\n", module_path);
     else
-        printf("[WARN] pam_desknock.so not found in standard PAM module dirs "
-               "(run 'sudo make install')\n");
-    printf("[INFO] Config file: %s%s\n", conf_path,
-           access(conf_path, R_OK) == 0 ? " (exists)" : " (will be created)");
+        sb_appendf(sb, "[WARN] pam_desknock.so not found in standard PAM module dirs "
+                   "(run 'sudo make install')\n");
+    sb_appendf(sb, "[INFO] Config file: %s%s\n", conf_path,
+               access(conf_path, R_OK) == 0 ? " (exists)" : " (will be created)");
     if (pam_detected)
-        printf("[OK]   PAM auth target: %s\n", pam_path);
+        sb_appendf(sb, "[OK]   PAM auth target: %s\n", pam_path);
     else
-        printf("[WARN] No standard PAM auth target detected; use --pam-auth PATH\n");
-    printf("[INFO] Backup dir: %s\n", backup_root);
+        sb_appendf(sb, "[WARN] No standard PAM auth target detected; use --pam-auth PATH\n");
+    sb_appendf(sb, "[INFO] Backup dir: %s\n", backup_root);
 
     dk_capture_t *cap = dk_capture_create(cfg->key_code);
     int ndev = cap ? dk_capture_open_devices(cap, 0) : 0;
@@ -1010,11 +1836,11 @@ static void print_preflight(const char *conf_path, const char *pam_path,
     if (ndev_out)
         *ndev_out = ndev;
     if (ndev > 0)
-        printf("[OK]   %d input device(s) support key_code %u\n", ndev,
-               (unsigned)cfg->key_code);
+        sb_appendf(sb, "[OK]   %d input device(s) support key_code %u\n", ndev,
+                   (unsigned)cfg->key_code);
     else
-        printf("[WARN] No readable input devices for key_code %u "
-               "(root or 'input' group needed)\n", (unsigned)cfg->key_code);
+        sb_appendf(sb, "[WARN] No readable input devices for key_code %u "
+                   "(root or 'input' group needed)\n", (unsigned)cfg->key_code);
 }
 
 /* ------------------------------------------------------------------ */
@@ -1055,6 +1881,7 @@ static void usage(FILE *f)
             "  --dry-run                Plan and print PAM preview without writing\n"
             "  --skip-test              Skip live tap test\n"
             "  --force                  Continue even if module is missing\n"
+            "  --no-tui                 Force plain line-based UI even on a TTY\n"
             "  --help                   Show this help\n");
 }
 
@@ -1091,42 +1918,43 @@ static int apply_overrides(dk_config_t *cfg, const override_t *ov, size_t n,
 static int do_status(const char *conf_path, const char *pam_opt,
                      const char *backup_root)
 {
-    printf("desknock-setup " SETUP_VERSION " — status (uid %u)\n",
-           (unsigned)geteuid());
+    sbuf_t out = { 0 };
+    sb_appendf(&out, "desknock-setup " SETUP_VERSION " — status (uid %u)\n",
+               (unsigned)geteuid());
     char mod[PATH_MAX];
-
     if (find_pam_module(mod, sizeof(mod)) == 0)
-        printf("Module:   %s\n", mod);
+        sb_appendf(&out, "Module:   %s\n", mod);
     else
-        printf("Module:   NOT FOUND\n");
+        sb_appendf(&out, "Module:   NOT FOUND\n");
 
     struct stat st;
     if (stat(conf_path, &st) == 0) {
-        printf("Config:   %s (mode %04o)\n", conf_path,
-               (unsigned)(st.st_mode & 07777));
+        sb_appendf(&out, "Config:   %s (mode %04o)\n", conf_path,
+                   (unsigned)(st.st_mode & 07777));
         dk_config_t cfg;
         if (load_existing_config(conf_path, &cfg) == 0) {
-            printf("  phone:  %s:%u\n", cfg.phone_ip,
-                   (unsigned)cfg.phone_port);
-            printf("  key:    %s\n",
-                   cfg.public_key_b64[0] ? "inline public_key_b64"
-                                         : cfg.public_key_file);
-            printf("  tuning: window=%u tolerance=%u extra=%u min=%u max=%u\n",
-                   (unsigned)cfg.window_ms, (unsigned)cfg.tolerance_ms,
-                   (unsigned)cfg.max_extra_taps, (unsigned)cfg.min_taps,
-                   (unsigned)cfg.max_taps);
+            sb_appendf(&out, "  phone:  %s:%u\n", cfg.phone_ip,
+                       (unsigned)cfg.phone_port);
+            sb_appendf(&out, "  key:    %s\n",
+                       cfg.public_key_b64[0] ? "inline public_key_b64"
+                                             : cfg.public_key_file);
+            sb_appendf(&out,
+                       "  tuning: window=%u tolerance=%u extra=%u min=%u max=%u\n",
+                       (unsigned)cfg.window_ms, (unsigned)cfg.tolerance_ms,
+                       (unsigned)cfg.max_extra_taps, (unsigned)cfg.min_taps,
+                       (unsigned)cfg.max_taps);
         } else {
-            printf("  (cannot read/validate config; try sudo)\n");
+            sb_appendf(&out, "  (cannot read/validate config; try sudo)\n");
         }
     } else {
-        printf("Config:   %s (missing)\n", conf_path);
+        sb_appendf(&out, "Config:   %s (missing)\n", conf_path);
     }
 
     char pam_path[PATH_MAX];
     int found = 0;
     detect_pam_target(pam_opt, pam_path, sizeof(pam_path), &found);
     if (!found) {
-        printf("PAM:      no standard auth target found\n");
+        sb_appendf(&out, "PAM:      no standard auth target found\n");
     } else {
         char resolved[PATH_MAX];
         if (realpath(pam_path, resolved) == NULL)
@@ -1135,13 +1963,13 @@ static int do_status(const char *conf_path, const char *pam_opt,
         size_t len = 0;
         if (read_file(resolved, &content, &len) == 0) {
             int patched = strstr(content, "pam_desknock.so") != NULL;
-            printf("PAM:      %s -> %s (%s)\n", pam_path, resolved,
-                   patched ? "pam_desknock configured"
-                           : "pam_desknock NOT configured");
+            sb_appendf(&out, "PAM:      %s -> %s (%s)\n", pam_path, resolved,
+                       patched ? "pam_desknock configured"
+                               : "pam_desknock NOT configured");
             free(content);
         } else {
-            printf("PAM:      %s (cannot read: %s)\n", resolved,
-                   strerror(errno));
+            sb_appendf(&out, "PAM:      %s (cannot read: %s)\n", resolved,
+                       strerror(errno));
         }
     }
 
@@ -1151,11 +1979,19 @@ static int do_status(const char *conf_path, const char *pam_opt,
     size_t llen = 0;
     if (read_file(latest_path, &latest, &llen) == 0) {
         char *n = trim(latest);
-        printf("Backup:   %s/%s (restore with --restore)\n", backup_root, n);
+        sb_appendf(&out, "Backup:   %s/%s (restore with --restore)\n",
+                   backup_root, n);
         free(latest);
     } else {
-        printf("Backup:   none in %s\n", backup_root);
+        sb_appendf(&out, "Backup:   none in %s\n", backup_root);
     }
+
+    if (g_ui.active) {
+        ui_show_info("Status", out.data ? out.data : "", "Enter: exit", 0);
+    } else {
+        fputs(out.data ? out.data : "", stdout);
+    }
+    sb_free(&out);
     return 0;
 }
 
@@ -1164,20 +2000,19 @@ static int do_test(const char *conf_path)
     dk_config_t cfg;
     char err[256] = { 0 };
     if (access(conf_path, R_OK) != 0) {
-        fprintf(stderr, "Cannot read %s: %s (try sudo?)\n", conf_path,
-                strerror(errno));
+        ui_error_msg("Cannot read %s: %s (try sudo?)", conf_path,
+                     strerror(errno));
         return 1;
     }
     if (load_existing_config(conf_path, &cfg) != 0) {
         dk_config_init(&cfg);
-        const char *path = conf_path;
-        if (dk_config_load_file(&cfg, path, err, sizeof(err)) != 0) {
-            fprintf(stderr, "Config error: %s\n", err);
+        if (dk_config_load_file(&cfg, conf_path, err, sizeof(err)) != 0) {
+            ui_error_msg("Config error: %s", err);
             return 1;
         }
     }
     dk_log_set_debug(cfg.debug);
-    return run_live_test(&cfg) == 0 ? 0 : 1;
+    return ui_run_live_test(&cfg) == 0 ? 0 : 1;
 }
 
 int main(int argc, char **argv)
@@ -1212,6 +2047,8 @@ int main(int argc, char **argv)
             force = 1;
         } else if (strcmp(a, "--debug") == 0) {
             debug = 1;
+        } else if (strcmp(a, "--no-tui") == 0) {
+            g_ui.no_tui = 1;
         } else if (strcmp(a, "--conf") == 0 && i + 1 < argc) {
             conf_path = argv[++i];
         } else if (strcmp(a, "--pam-auth") == 0 && i + 1 < argc) {
@@ -1261,6 +2098,7 @@ int main(int argc, char **argv)
         printf("Restore complete.\n");
         return 0;
     }
+    ui_start();
     if (mode_status)
         return do_status(conf_path, pam_opt, backup_root);
     if (mode_test)
@@ -1276,7 +2114,7 @@ int main(int argc, char **argv)
 
     char oerr[128] = { 0 };
     if (apply_overrides(&cfg, ov, nov, oerr, sizeof(oerr)) != 0) {
-        fprintf(stderr, "Option error: %s\n", oerr);
+        ui_error_msg("Option error: %s", oerr);
         return 2;
     }
 
@@ -1287,32 +2125,49 @@ int main(int argc, char **argv)
     detect_pam_target(pam_opt, pam_path, sizeof(pam_path), &pam_found);
 
     int ndev = 0;
-    print_preflight(conf_path, pam_path, pam_found, backup_root, &cfg,
-                    mod_path, &ndev);
+    sbuf_t pre = { 0 };
+    build_preflight_text(&pre, conf_path, pam_path, pam_found, backup_root,
+                         &cfg, mod_path, &ndev);
+    if (g_ui.active) {
+        if (ui_show_info("Preflight", pre.data ? pre.data : "",
+                         "Enter: continue   q: quit", 1) != 0) {
+            sb_free(&pre);
+            return 0;
+        }
+    } else {
+        fputs(pre.data ? pre.data : "", stdout);
+    }
+    sb_free(&pre);
 
     if (!yes) {
-        printf("\n=== Phone ===\n");
         char buf[2048];
         for (;;) {
-            if (prompt_line("Phone LAN IP", cfg.phone_ip, buf, 64) != 0)
+            if (ui_input("Phone address", "Phone LAN IP", cfg.phone_ip,
+                         "Numeric IPv4 or IPv6 address of the phone.",
+                         buf, 64) != 0)
                 return 1;
             if (valid_numeric_ip(buf)) {
                 snprintf(cfg.phone_ip, sizeof(cfg.phone_ip), "%s", buf);
                 break;
             }
-            printf("Enter a numeric IPv4 or IPv6 address.\n");
+            ui_error_msg("Enter a numeric IPv4 or IPv6 address.");
         }
 
         int have_key = cfg.public_key_b64[0] || cfg.public_key_file[0];
-        for (;;) {
+        if (!g_ui.active)
             printf("\nPublic key: paste public_key_b64 or a PEM file path%s.\n",
                    have_key ? " (Enter keeps current)" : "");
-            if (prompt_line("Public key", NULL, buf, sizeof(buf)) != 0)
+        for (;;) {
+            if (ui_input("Public key", "Public key", NULL,
+                         "Paste public_key_b64, a PEM file path, or a line\n"
+                         "containing public_key_b64 = ...\n"
+                         "Leave empty to keep the current key.",
+                         buf, sizeof(buf)) != 0)
                 return 1;
             if (buf[0] == '\0') {
                 if (have_key)
                     break;
-                printf("A public key is required.\n");
+                ui_error_msg("A public key is required.");
                 continue;
             }
             char value[2048];
@@ -1320,7 +2175,7 @@ int main(int argc, char **argv)
             if (kv) {
                 const char *eq = strchr(kv, '=');
                 if (!eq) {
-                    printf("Invalid public_key_b64 line.\n");
+                    ui_error_msg("Invalid public_key_b64 line.");
                     continue;
                 }
                 snprintf(value, sizeof(value), "%s", trim((char *)eq + 1));
@@ -1340,9 +2195,13 @@ int main(int argc, char **argv)
                 have_key = 1;
                 break;
             }
-            printf("Key rejected: %s\n", oerr);
+            ui_error_msg("Key rejected: %s", oerr);
         }
 
+        if (g_ui.active) {
+            tui_edit_options(&cfg);
+            dk_log_set_debug(cfg.debug);
+        } else {
         printf("\n=== Options ===\n");
         int adv = prompt_yesno("Edit advanced options?", 0);
         if (adv < 0)
@@ -1392,95 +2251,121 @@ int main(int argc, char **argv)
                 cfg.debug = d;
             dk_log_set_debug(cfg.debug);
         }
+        }
     }
 
     char err[512] = { 0 };
     if (dk_config_validate(&cfg, err, sizeof(err)) != 0) {
-        fprintf(stderr, "Configuration error: %s\n", err);
+        ui_error_msg("Configuration error: %s", err);
         return 1;
     }
     if (validate_pubkey(&cfg, err, sizeof(err)) != 0) {
-        fprintf(stderr, "Public key error: %s\n", err);
+        ui_error_msg("Public key error: %s", err);
         return 1;
     }
 
-    printf("\n=== Summary ===\n");
-    printf("Phone:   %s:%u\n", cfg.phone_ip, (unsigned)cfg.phone_port);
-    printf("Key:     %s\n", cfg.public_key_b64[0] ? "inline public_key_b64"
-                                                   : cfg.public_key_file);
-    printf("Tuning:  window=%u ms tolerance=%u ms extra=%u min=%u max=%u key=%u\n",
-           (unsigned)cfg.window_ms, (unsigned)cfg.tolerance_ms,
-           (unsigned)cfg.max_extra_taps, (unsigned)cfg.min_taps,
-           (unsigned)cfg.max_taps, (unsigned)cfg.key_code);
+    sbuf_t summary = { 0 };
+    sb_appendf(&summary, "Phone:   %s:%u\n", cfg.phone_ip,
+               (unsigned)cfg.phone_port);
+    sb_appendf(&summary, "Key:     %s\n",
+               cfg.public_key_b64[0] ? "inline public_key_b64"
+                                     : cfg.public_key_file);
+    sb_appendf(&summary,
+               "Tuning:  window=%u ms tolerance=%u ms extra=%u min=%u max=%u key=%u\n",
+               (unsigned)cfg.window_ms, (unsigned)cfg.tolerance_ms,
+               (unsigned)cfg.max_extra_taps, (unsigned)cfg.min_taps,
+               (unsigned)cfg.max_taps, (unsigned)cfg.key_code);
+    if (g_ui.active) {
+        ui_show_info("Summary", summary.data ? summary.data : "",
+                     "Enter: continue", 0);
+    } else {
+        printf("\n=== Summary ===\n%s", summary.data ? summary.data : "");
+    }
+    sb_free(&summary);
 
     if (!skip_test) {
         if (yes) {
-            if (run_live_test(&cfg) != 0) {
-                fprintf(stderr, "Live test failed.\n");
+            if (ui_run_live_test(&cfg) != 0) {
+                ui_error_msg("Live test failed.");
                 return 1;
             }
         } else {
-            int do_t = prompt_yesno("Run live tap test now?", 1);
+            int do_t = ui_yesno("Live tap test", "Run live tap test now?", 1);
             if (do_t < 0)
                 return 1;
             while (do_t) {
-                if (run_live_test(&cfg) == 0)
+                if (ui_run_live_test(&cfg) == 0)
                     break;
-                char choice[32];
-                printf("\n[r]etry  [t]olerance  [s]kip test  [c]ancel: ");
-                fflush(stdout);
-                if (!fgets(choice, sizeof(choice), stdin))
-                    return 1;
-                char c = (char)tolower((unsigned char)choice[0]);
-                if (c == 'r') {
+                const char *items[] = {
+                    "Retry test",
+                    "Adjust tolerance_ms",
+                    "Skip test",
+                    "Cancel",
+                };
+                int sel = ui_menu("Live test failed",
+                                  "What would you like to do?", items, 4, 0);
+                if (sel < 0)
+                    sel = 3;
+                if (sel == 0)
                     continue;
-                } else if (c == 't') {
-                    char buf[32];
+                if (sel == 1) {
                     char def[32];
+                    char buf[32];
                     snprintf(def, sizeof(def), "%u",
                              (unsigned)cfg.tolerance_ms);
-                    if (prompt_line("Tolerance ms", def, buf, sizeof(buf)) == 0 &&
+                    if (ui_input("Tolerance", "tolerance_ms", def,
+                                 "Inclusive maximum difference per tap interval (0..1000 ms).",
+                                 buf, sizeof(buf)) == 0 &&
                         dk_config_set_option(&cfg, "tolerance_ms", buf, oerr,
-                                             sizeof(oerr)) == 0)
-                        continue;
-                    printf("Invalid tolerance: %s\n", oerr[0] ? oerr : "value");
+                                             sizeof(oerr)) != 0)
+                        ui_error_msg("Invalid tolerance: %s", oerr);
                     continue;
-                } else if (c == 's') {
-                    break;
-                } else {
-                    printf("Cancelled; nothing written.\n");
-                    return 1;
                 }
+                if (sel == 2)
+                    break;
+                ui_show_info("Cancelled", "Nothing written.\n",
+                             "Enter: exit", 0);
+                return 1;
             }
         }
     }
 
     if (!pam_found) {
-        fprintf(stderr,
-                "\nNo PAM auth target detected. Re-run with --pam-auth FILE.\n");
+        ui_error_msg("No PAM auth target detected. Re-run with --pam-auth FILE.");
         return 1;
     }
     if (!module_ok && !force) {
-        fprintf(stderr,
-                "\npam_desknock.so is not installed; run 'sudo make install' "
-                "or pass --force.\n");
+        ui_error_msg("pam_desknock.so is not installed; run 'sudo make install' "
+                     "or pass --force.");
         return 1;
     }
 
     pam_plan_t plan;
     if (build_pam_plan(pam_path, conf_path, &plan, err, sizeof(err)) != 0) {
-        fprintf(stderr, "PAM planning error: %s\n", err);
+        ui_error_msg("PAM planning error: %s", err);
         return 1;
     }
 
-    printf("\n=== PAM plan ===\n");
-    printf("Target: %s%s\n", plan.target_path,
-           strcmp(plan.target_path, plan.display_path) != 0 ? " (resolved symlink)" : "");
+    sbuf_t plan_text = { 0 };
+    sb_appendf(&plan_text, "Target: %s%s\n", plan.target_path,
+               strcmp(plan.target_path, plan.display_path) != 0
+                   ? " (resolved symlink)" : "");
     if (plan.already_configured) {
-        printf("pam_desknock.so is already present; no PAM change needed.\n");
+        sb_appendf(&plan_text, "pam_desknock.so is already present; no PAM change needed.\n");
     } else {
-        printf("Proposed auth block changes:\n%s", plan.preview);
+        sb_appendf(&plan_text, "Proposed auth block changes:\n%s", plan.preview);
     }
+    if (g_ui.active) {
+        if (ui_show_info("PAM plan", plan_text.data ? plan_text.data : "",
+                         "Enter: continue   q: cancel", 1) != 0) {
+            sb_free(&plan_text);
+            pam_plan_free(&plan);
+            return 0;
+        }
+    } else {
+        printf("\n=== PAM plan ===\n%s", plan_text.data ? plan_text.data : "");
+    }
+    sb_free(&plan_text);
 
     sbuf_t conf_text = { 0 };
     write_config_text(&cfg, &conf_text);
@@ -1498,24 +2383,36 @@ int main(int argc, char **argv)
         }
     }
     if (plan.already_configured && !plan.changed && conf_same) {
-        printf("\nAlready configured; nothing to change.\n");
+        if (g_ui.active)
+            ui_show_info("Already configured",
+                         "PAM and config are already up to date; nothing to change.\n",
+                         "Enter: exit", 0);
+        else
+            printf("\nAlready configured; nothing to change.\n");
         sb_free(&conf_text);
         pam_plan_free(&plan);
         return 0;
     }
 
     if (dry_run) {
-        printf("\nDry run: would write %s and %s\n", conf_path,
-               plan.already_configured ? "(no PAM change)" : plan.target_path);
+        char msg[PATH_MAX + 128];
+        snprintf(msg, sizeof(msg),
+                 "Dry run: would write %s and %s\n", conf_path,
+                 plan.already_configured ? "(no PAM change)" : plan.target_path);
+        if (g_ui.active)
+            ui_show_info("Dry run", msg, "Enter: exit", 0);
+        else
+            printf("\n%s", msg);
         sb_free(&conf_text);
         pam_plan_free(&plan);
         return 0;
     }
 
     if (!yes) {
-        int apply = prompt_yesno("Apply configuration and PAM changes?", 0);
+        int apply = ui_yesno("Apply changes",
+                             "Apply configuration and PAM changes?", 0);
         if (apply <= 0) {
-            printf("Cancelled; nothing written.\n");
+            ui_show_info("Cancelled", "Nothing written.\n", "Enter: exit", 0);
             sb_free(&conf_text);
             pam_plan_free(&plan);
             return apply < 0 ? 1 : 0;
@@ -1525,12 +2422,13 @@ int main(int argc, char **argv)
     backup_info_t binfo;
     if (create_backup(backup_root, plan.target_path, conf_path, &binfo, err,
                       sizeof(err)) != 0) {
-        fprintf(stderr, "Backup failed: %s\n", err);
+        ui_error_msg("Backup failed: %s", err);
         sb_free(&conf_text);
         pam_plan_free(&plan);
         return 1;
     }
-    printf("Backup created: %s\n", binfo.dir);
+    if (!g_ui.active)
+        printf("Backup created: %s\n", binfo.dir);
 
     mode_t cfg_mode = 0640;
     uid_t cfg_uid = geteuid() == 0 ? 0 : geteuid();
@@ -1538,20 +2436,23 @@ int main(int argc, char **argv)
     if (write_atomic(conf_path, conf_text.data ? conf_text.data : "",
                      conf_text.len, cfg_mode, cfg_uid, cfg_gid, err,
                      sizeof(err)) != 0) {
-        fprintf(stderr, "Failed to write config: %s\n", err);
+        ui_error_msg("Failed to write config: %s", err);
+        ui_shutdown();
         char rerr[256] = { 0 };
         restore_backup_dir(backup_root, rerr, sizeof(rerr));
         sb_free(&conf_text);
         pam_plan_free(&plan);
         return 1;
     }
-    printf("Wrote %s (mode 0640)\n", conf_path);
+    int wrote_pam = 0;
+    if (!g_ui.active)
+        printf("Wrote %s (mode 0640)\n", conf_path);
 
     if (plan.changed) {
         struct stat pst;
         if (stat(plan.target_path, &pst) != 0) {
-            fprintf(stderr, "stat %s failed: %s\n", plan.target_path,
-                    strerror(errno));
+            ui_error_msg("stat %s failed: %s", plan.target_path,
+                         strerror(errno));
             sb_free(&conf_text);
             pam_plan_free(&plan);
             return 1;
@@ -1559,7 +2460,8 @@ int main(int argc, char **argv)
         if (write_atomic(plan.target_path, plan.new_content, plan.new_len,
                          pst.st_mode & 07777, pst.st_uid, pst.st_gid, err,
                          sizeof(err)) != 0) {
-            fprintf(stderr, "Failed to write PAM file: %s\n", err);
+            ui_error_msg("Failed to write PAM file: %s", err);
+            ui_shutdown();
             char rerr[256] = { 0 };
             if (restore_backup_dir(backup_root, rerr, sizeof(rerr)) == 0)
                 fprintf(stderr, "Rolled back from backup.\n");
@@ -1569,15 +2471,30 @@ int main(int argc, char **argv)
             pam_plan_free(&plan);
             return 1;
         }
-        printf("Updated %s\n", plan.target_path);
+        wrote_pam = 1;
+        if (!g_ui.active)
+            printf("Updated %s\n", plan.target_path);
     } else {
-        printf("PAM already configured; left unchanged.\n");
+        if (!g_ui.active)
+            printf("PAM already configured; left unchanged.\n");
     }
 
-    printf("\nSetup complete.\n");
-    printf("Rollback: sudo desknock-setup --restore --backup-dir %s\n",
-           backup_root);
-    printf("Test: run 'sudo -k -v' and tap the key, or lock the screen.\n");
+    sbuf_t done = { 0 };
+    sb_appendf(&done, "Config: %s (mode 0640)\n", conf_path);
+    sb_appendf(&done, "PAM: %s\n",
+               wrote_pam ? plan.target_path : "(no change needed)");
+    sb_appendf(&done, "Backup: %s\n\n", binfo.dir);
+    sb_appendf(&done,
+               "Rollback: sudo desknock-setup --restore --backup-dir %s\n"
+               "Test: run 'sudo -k -v' and tap the key, or lock the screen.\n",
+               backup_root);
+    if (g_ui.active) {
+        ui_show_info("Setup complete", done.data ? done.data : "",
+                     "Enter: exit", 0);
+    } else {
+        printf("\nSetup complete.\n%s", done.data ? done.data : "");
+    }
+    sb_free(&done);
 
     sb_free(&conf_text);
     pam_plan_free(&plan);

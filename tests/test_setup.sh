@@ -124,4 +124,7 @@ grep -q 'phone:  127.0.0.1' "$TMP/status.out" || fail "status missing phone info
 grep -q 'pam_desknock configured' "$TMP/status.out" || fail "status missing PAM state"
 pass "status"
 
+# --- 7. ncurses TUI smoke test via PTY ---
+DK_TEST_PUB="$PUB" python3 tests/test_setup_tui.py
+
 echo "test_setup: all checks passed"

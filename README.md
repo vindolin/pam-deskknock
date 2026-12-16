@@ -59,8 +59,9 @@ tools/
   desknock_keygen.c    P-256 keygen for the simulator/tests
   desknock_sim_phone.c Pocket phone simulator (replays given deltas and signs)
   desknock_auth.c      Standalone one-shot diagnostic session (no PAM/sudo needed)
-  desknock_setup.c     Console setup wizard: preflight, live test, config + PAM
-                       apply/backup/restore (line-based UI, no ncurses dep)
+  desknock_setup.c     ncurses setup wizard: preflight, phone/key dialogs,
+                       options menu, live-test progress, PAM diff preview,
+                       apply/backup/restore (line fallback for non-TTY/--no-tui)
 tests/                 8 C test binaries (json, base64, protocol, config, crypto,
                        capture, loopback session engine, PAM module dlopen)
 android/               Kotlin Android companion app (Gradle project, no runtime deps)
@@ -76,6 +77,9 @@ docs/protocol.md       Complete wire protocol and timing algorithm specification
 - OpenSSL 3+ development headers (`openssl/evp.h`, `openssl/core_names.h`)
 - PAM development headers (`security/pam_modules.h`)
 - Linux evdev headers (`linux/input.h`)
+- ncursesw development headers/libraries for the `desknock-setup` TUI
+  (`pkg-config ncursesw`; falls back to plain line mode without a TTY or with
+  `--no-tui`)
 
 **Android side**
 
@@ -87,7 +91,7 @@ docs/protocol.md       Complete wire protocol and timing algorithm specification
 
 ```sh
 make                       # libdesknock.a, pam_desknock.so, keygen, sim-phone, auth, setup
-make test                  # 8 C test binaries (825 checks) + setup fixture tests
+make test                  # 8 C test binaries (825 checks) + setup fixture & PTY TUI tests
 ```
 
 No root privileges are needed to build or run the tests. The session test
@@ -234,16 +238,24 @@ rejected, and invalid values fail closed (the module falls back to password).
 `desknock-setup` automates the manual setup steps on a fresh machine:
 
 ```sh
-sudo make install                 # installs desknock-setup in /usr/bin too
-sudo desknock-setup               # interactive line-based wizard
+sudo make install                 # installs deskknock-setup in /usr/bin too
+sudo desknock-setup               # ncurses TUI wizard
 ```
 
-The wizard runs preflight checks (PAM module, detected PAM auth target,
-evdev/keyboard access), prompts for the phone IP and public key (paste
-`public_key_b64`, a PEM path, or a `public_key_b64 = ...` line from the
-Android app), validates the P-256 key, optionally edits advanced options, runs
-a live tap test with retry/tolerance controls, previews the PAM diff, and
-applies the config + PAM changes only after confirmation.
+The interactive TUI (ncursesw; automatically used on a TTY, with a plain
+line-based fallback for pipes or `--no-tui`) provides:
+
+- Preflight screen with colored `[OK]/[WARN]` checks.
+- Centered input dialogs for phone IP and public key (paste `public_key_b64`,
+  a PEM path, or a `public_key_b64 = ...` line; supports cursor editing).
+- Advanced options menu for every config field.
+- Live tap-test screen with a progress bar/countdown while the capture runs,
+  result deltas, and Retry / Adjust tolerance / Skip / Cancel actions.
+- Scrollable, colorized PAM diff preview and yes/no confirmation dialog.
+- Final summary with config path, PAM path, backup path, rollback command.
+
+The wizard validates the P-256 key using the same crypto code as the module
+and only applies changes after confirmation.
 
 It creates timestamped backups under `/var/lib/desknock/backups/` and records
 the latest one in `LATEST`. Other modes:

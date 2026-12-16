@@ -7,6 +7,8 @@ WARNINGS := -Wall -Wextra -Wpedantic -Wshadow -Wformat=2 -Wstrict-prototypes \
             -Wmissing-prototypes -Wpointer-arith
 CPPFLAGS += -Iinclude -D_GNU_SOURCE $(shell $(PKG_CONFIG) --cflags openssl 2>/dev/null)
 CRYPTO_LIBS := $(shell $(PKG_CONFIG) --libs openssl 2>/dev/null || echo -lcrypto)
+NCURSES_CFLAGS := $(shell $(PKG_CONFIG) --cflags ncursesw 2>/dev/null)
+NCURSES_LIBS := $(shell $(PKG_CONFIG) --libs ncursesw 2>/dev/null || echo -lncursesw)
 
 BUILD := build
 
@@ -53,7 +55,7 @@ $(BUILD)/desknock-auth: tools/desknock_auth.c $(BUILD)/libdesknock.a | $(BUILD)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) -o $@ $< $(BUILD)/libdesknock.a $(CRYPTO_LIBS)
 
 $(BUILD)/desknock-setup: tools/desknock_setup.c $(BUILD)/libdesknock.a | $(BUILD)
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) -o $@ $< $(BUILD)/libdesknock.a $(CRYPTO_LIBS)
+	$(CC) $(CPPFLAGS) $(NCURSES_CFLAGS) $(CFLAGS) $(WARNINGS) -o $@ $< $(BUILD)/libdesknock.a $(CRYPTO_LIBS) $(NCURSES_LIBS) -lpthread
 
 $(BUILD)/test_%: tests/test_%.c $(BUILD)/libdesknock.a tests/test_util.h | $(BUILD)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) -o $@ $< $(BUILD)/libdesknock.a $(CRYPTO_LIBS) -lpthread -ldl
