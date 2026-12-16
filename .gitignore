@@ -8,3 +8,4 @@ android/local.properties
 
 android/.kotlin/
 scratchpad/
+dist/
