@@ -36,6 +36,7 @@ const char *dk_status_str(dk_status_t status)
     case DK_FAIL_TAP_COUNT: return "tap_count_mismatch";
     case DK_FAIL_TAP_MISMATCH: return "tap_mismatch";
     case DK_FAIL_REMOTE: return "remote_error";
+    case DK_FAIL_ABORTED: return "aborted";
     case DK_FAIL_INTERNAL: return "internal_error";
     }
     return "unknown";
@@ -204,6 +205,7 @@ int dk_session_run_ex(const dk_config_t *cfg, dk_capture_t *cap,
         progress(user, 0, cfg->window_ms);
 
     int got_response = 0;
+    int aborted = 0;
     int got_remote_error = 0;
     char remote_error[32] = { 0 };
     int last_malformed = 0;
@@ -382,6 +384,10 @@ int dk_session_run_ex(const dk_config_t *cfg, dk_capture_t *cap,
             }
         }
 
+        if (dk_capture_aborted(cap)) {
+            aborted = 1;
+            break;
+        }
         if (progress && !progress_end_sent && now >= capture_end &&
             (uint64_t)last_progress_sec * 1000ULL < cfg->window_ms) {
             progress(user, cfg->window_ms, cfg->window_ms);
@@ -401,7 +407,11 @@ int dk_session_run_ex(const dk_config_t *cfg, dk_capture_t *cap,
     memcpy(res->linux_deltas, dk_capture_deltas(cap),
            res->linux_count * sizeof(res->linux_deltas[0]));
 
-    if (got_response) {
+    if (aborted) {
+        res->status = DK_FAIL_ABORTED;
+        set_detail(res, "aborted by Escape key");
+        dk_log(DK_LOG_INFO, "authentication cancelled by Escape key");
+    } else if (got_response) {
         res->phone_count = resp.tap_count;
         memcpy(res->phone_deltas, resp.deltas_ms,
                resp.tap_count * sizeof(res->phone_deltas[0]));

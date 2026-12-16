@@ -28,5 +28,7 @@ void dk_capture_handle_fd(dk_capture_t *cap, int fd, uint64_t now_ms);
 const uint32_t *dk_capture_deltas(const dk_capture_t *cap);
 size_t dk_capture_count(const dk_capture_t *cap);
 int dk_capture_overflowed(const dk_capture_t *cap);
+/* 1 if the user pressed Escape (KEY_ESC) while capturing; abort early. */
+int dk_capture_aborted(const dk_capture_t *cap);
 
 #endif

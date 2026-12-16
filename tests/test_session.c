@@ -62,6 +62,7 @@ static EVP_PKEY *g_key;
 static EVP_PKEY *g_alt_key;
 static char g_pub_b64[2048];
 static uint32_t g_max_taps = 8;
+static int g_inject_esc = 0;
 
 static void silent_log(int level, const char *msg)
 {
@@ -250,6 +251,17 @@ static dk_session_result_t run_case(const uint32_t *ld, size_t ln,
     CHECK(h.cap != NULL);
     CHECK(dk_capture_add_fd(h.cap, h.pipe_r, 0) == 0);
     write_linux_taps(h.pipe_w, ld, ln);
+    if (g_inject_esc) {
+        struct input_event ev;
+        memset(&ev, 0, sizeof(ev));
+        ev.type = EV_KEY;
+        ev.code = KEY_ESC;
+        ev.value = 1;
+        uint64_t ts = mono_us();
+        ev.time.tv_sec = (time_t)(ts / 1000000ULL);
+        ev.time.tv_usec = (suseconds_t)(ts % 1000000ULL);
+        CHECK(write(h.pipe_w, &ev, sizeof(ev)) == (ssize_t)sizeof(ev));
+    }
     /* Close the write end so the capture fd also reports POLLHUP after its
      * queued events are drained; this verifies dead-fd handling. */
     close(h.pipe_w);
@@ -382,6 +394,18 @@ static void test_extra_phone_taps(void)
     CHECK(r.status == DK_OK);
 }
 
+static void test_abort_esc(void)
+{
+    g_inject_esc = 1;
+    uint64_t elapsed = 0;
+    dk_session_result_t r = run_case(L4, 4, L4, 4, MODE_NONE, 2000, 2000,
+                                     15, 0, 25, &elapsed, NULL, NULL);
+    g_inject_esc = 0;
+    CHECK(r.status == DK_FAIL_ABORTED);
+    CHECK(dk_status_is_proof_failure(r.status) == 0);
+    CHECK(elapsed < 500);
+}
+
 static void test_capture_overflow(void)
 {
     uint32_t linux_taps[17];
@@ -501,6 +525,7 @@ int main(void)
     test_mismatches();
     test_extra_phone_taps();
     test_capture_overflow();
+    test_abort_esc();
     test_crypto_failures();
     test_timeout_and_errors();
 

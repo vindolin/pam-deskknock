@@ -43,7 +43,9 @@ The full wire format and signing rules are in
    interval within `tolerance_ms` (default ±15 ms, inclusive). The phone may
    report up to `max_extra_taps` (default 2) additional ring/bounce events; in
    that case Linux searches for an ordered subset of phone events of the same
-   count as the Linux taps whose intervals all match within tolerance.
+   count as the Linux taps whose intervals all match within tolerance. Press
+   `Esc` during the capture window to cancel immediately and fall through to
+   the password prompt.
 5. On success PAM returns `PAM_SUCCESS`; only a validly signed response that
    fails tap verification returns `PAM_AUTH_ERR`. Timeouts, unavailable
    phone/config errors, remote error packets, and malformed/forged/bad-signature

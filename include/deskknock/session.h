@@ -22,6 +22,7 @@ typedef enum {
     DK_FAIL_TAP_COUNT,
     DK_FAIL_TAP_MISMATCH,
     DK_FAIL_REMOTE,
+    DK_FAIL_ABORTED,
     DK_FAIL_INTERNAL
 } dk_status_t;
 

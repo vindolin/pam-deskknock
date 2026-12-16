@@ -222,7 +222,9 @@ Example for `nonce = 00 01 ... 1f` and deltas `[0, 214, 431, 655]`:
   lockscreen continue to work.
 - Requests `CLOCK_MONOTONIC` kernel event timestamps via `EVIOCSCLOCKID`.
 - Records `EV_KEY` events where `code == key_code && value == 1` (press only;
-  ignores release `0` and auto-repeat `2`).
+  ignores release `0` and auto-repeat `2`). A `KEY_ESC` press (unless `Esc`
+  itself is configured as `key_code`) sets the abort flag so the session stops
+  early and returns `PAM_IGNORE`.
 - Deltas are computed from kernel event timestamps relative to the first tap,
   rounded to the nearest millisecond: `round((t_i - t_0) / 1000 µs)`.
 - Taps are collected only until `challenge_sent + window_ms`; the module then
@@ -273,7 +275,7 @@ Example for `nonce = 00 01 ... 1f` and deltas `[0, 214, 431, 655]`:
 |---|---|---|
 | Valid signature, matching taps | `ok` | `PAM_SUCCESS` |
 | Valid signature, tap count/timing mismatch or too few Linux taps | `too_few_taps`, `tap_count_mismatch`, `tap_mismatch` | `PAM_AUTH_ERR` |
-| Timeout, network, key/config error, any remote error packet (including `too_few_taps`), or only malformed/bad-signature packets received | `timeout`, `network_error`, `key_error`, `config_error`, `remote_error`, `malformed_packet`, `bad_signature`, … | `PAM_IGNORE` |
+| Timeout, network, key/config error, any remote error packet (including `too_few_taps`), only malformed/bad-signature packets received, or `Esc` pressed during capture | `timeout`, `network_error`, `key_error`, `config_error`, `remote_error`, `malformed_packet`, `bad_signature`, `aborted`, … | `PAM_IGNORE` |
 
 Both `PAM_AUTH_ERR` and `PAM_IGNORE` fall through to `pam_unix.so` in the
 recommended stack (`auth [success=1 default=ignore] pam_deskknock.so ...`).

@@ -28,6 +28,7 @@ struct dk_capture {
     size_t count;
     uint64_t first_ts_us;
     int overflow;
+    int abort_requested;
 };
 
 dk_capture_t *dk_capture_create(uint32_t key_code)
@@ -140,6 +141,7 @@ void dk_capture_reset(dk_capture_t *cap)
     cap->count = 0;
     cap->first_ts_us = 0;
     cap->overflow = 0;
+    cap->abort_requested = 0;
     memset(cap->deltas, 0, sizeof(cap->deltas));
 }
 
@@ -195,12 +197,16 @@ void dk_capture_handle_fd(dk_capture_t *cap, int fd, uint64_t now_ms)
             break;
         size_t cnt = (size_t)n / sizeof(evs[0]);
         for (size_t i = 0; i < cnt; i++) {
-            if (evs[i].type == EV_KEY && evs[i].code == cap->key_code &&
-                evs[i].value == 1) {
-                record_tap(cap, event_ts_us(&evs[i], now_ms));
-                dk_log(DK_LOG_DEBUG, "captured tap %zu at %" PRIu32 " ms",
-                       cap->count,
-                       cap->count ? cap->deltas[cap->count - 1] : 0);
+            if (evs[i].type == EV_KEY && evs[i].value == 1) {
+                if (evs[i].code == KEY_ESC && cap->key_code != KEY_ESC) {
+                    cap->abort_requested = 1;
+                } else if (evs[i].code == cap->key_code) {
+                    record_tap(cap, event_ts_us(&evs[i], now_ms));
+                    dk_log(DK_LOG_DEBUG,
+                           "captured tap %zu at %" PRIu32 " ms",
+                           cap->count,
+                           cap->count ? cap->deltas[cap->count - 1] : 0);
+                }
             }
         }
         if ((size_t)n % sizeof(evs[0]) != 0 || (size_t)n < sizeof(evs))
@@ -221,4 +227,9 @@ size_t dk_capture_count(const dk_capture_t *cap)
 int dk_capture_overflowed(const dk_capture_t *cap)
 {
     return cap ? cap->overflow : 0;
+}
+
+int dk_capture_aborted(const dk_capture_t *cap)
+{
+    return cap ? cap->abort_requested : 0;
 }
