@@ -56,6 +56,7 @@ The full wire format and signing rules are in
 include/deskknock/      Public headers (protocol, config, crypto, capture, session)
 src/                   C implementation:
   base64.c json.c      Strict canonical base64 and minimal RFC 8259 JSON parser
+  pair.c               QR pairing payload and signed phone-response verification
   protocol.c           Challenge/response/error packets, canonical payload, tap matching
   config.c             /etc/pam_deskknock.conf parser and validation
   crypto.c             OpenSSL EVP P-256 key loading, ECDSA sign/verify
@@ -87,6 +88,8 @@ docs/protocol.md       Complete wire protocol and timing algorithm specification
 - ncursesw development headers/libraries for the `deskknock-setup` TUI
   (`pkg-config ncursesw`; falls back to plain line mode without a TTY or with
   `--no-tui`)
+- `libqrencode` development headers/library for `deskknock-setup --pair`
+  (QR pairing; optional, the rest of the tool works without it)
 
 **Android side**
 
@@ -185,8 +188,12 @@ AndroidX or other runtime dependencies):
   so the Linux setup wizard can discover the phone and its key automatically.
   If you generate a new key, Stop and Start listening again to re-advertise it.
 - `MainActivity.kt` — programmatic setup UI: start/stop listener, phone LAN IP
-  display, public key display, Copy key / Copy config snippet buttons (snippet
-  includes `phone_ip`, `phone_port`, `public_key_b64`), and key regeneration.
+  display, public key display, fingerprint, Copy key / Copy config snippet
+  buttons (snippet includes `phone_ip`, `phone_port`, `public_key_b64`), key
+  regeneration, multi-host Linux IP allowlist, and **Pair with Linux** QR
+  scanning.
+- `QrScanActivity.kt` — one-time camera QR scanner (Camera2 + ZXing core) used
+  to import a Linux pairing QR and send back the signed pairing response.
 
 Build it with the Android SDK:
 
@@ -207,13 +214,18 @@ A debug APK built during this session is at `dist/DeskKnock-debug.apk`.
    Android Keystore and shows the public key.
 2. Connect the phone to the same LAN as the desktop. Note the phone's LAN IP
    shown in the app (use a DHCP reservation or static IP so it does not change).
-3. Tap **Copy config** in the app and paste the snippet into
-   `/etc/pam_deskknock.conf` on the Linux machine (or copy the key into a PEM
-   file and set `public_key_file`). Set `phone_ip` to the phone's LAN IP.
-   If you use `deskknock-setup`'s mDNS discovery, compare the key fingerprint
-   shown by the wizard with the one shown under the public key in the app and
-   confirm only if they match exactly. On a shared LAN, also set the Linux
-   host's IP as the allowed peer in the app.
+3. **Pair via QR (recommended):** on the Linux machine run
+   `sudo deskknock-setup --pair` (add `--conf FILE` for a non-default config;
+   it shows a one-time QR and waits). In the app tap **Pair with Linux** and
+   scan the QR, then confirm. The phone signs the pairing nonce with its
+   Keystore key, the Linux tool verifies it, prints/writes `phone_ip`,
+   `phone_port`, and `public_key_b64` to `/etc/pam_deskknock.conf`, and the
+   phone adds the Linux host IP to its allowed-peer list.
+   Alternatively, tap **Copy config** in the app and paste the snippet into
+   `/etc/pam_deskknock.conf` manually. If you use mDNS discovery, compare the
+   key fingerprint shown by the wizard with the one under the public key in
+   the app and confirm only if they match exactly. On a shared LAN, also set
+   the Linux host IP(s) as the allowed peers in the app.
 4. Start the listener in the app (**Start listening**). Keep the notification
    service running; disable battery optimization for DeskKnock if your phone
    aggressively kills background apps. The phone can be locked and resting on
@@ -288,6 +300,7 @@ the latest one in `LATEST`. Other modes:
 
 ```sh
 deskknock-setup --status                          # module/config/PAM/backup state
+deskknock-setup --pair                            # QR pairing with the phone (recommended)
 deskknock-setup --discover                        # list phones advertised via mDNS
 deskknock-setup --test --conf /etc/pam_deskknock.conf
 deskknock-setup --try --phone-ip 192.168.1.50 --public-key-b64 '...'  # live tap test, no writes
@@ -301,7 +314,10 @@ Flags for unattended use: `--yes --skip-test --force`, `--conf`, `--pam-auth`,
 `--backup-dir`, `--phone-ip`, `--phone-port`, `--public-key-b64`,
 `--public-key-file`, `--window-ms`, `--tolerance-ms`, `--min-taps`,
 `--max-taps`, `--max-extra-taps`, `--key-code`, `--dry-run`,
-`--no-discover`, `--no-tui`. The `--try` mode runs one live tap test using the
+`--no-discover`, `--no-tui`, `--pair-ip`, `--pair-timeout`. The `--pair` mode
+shows a one-time QR for the app's **Pair with Linux** scanner and verifies the
+phone's signed pairing response (use `--yes` to write the resulting config
+without prompting). The `--try` mode runs one live tap test using the
 existing config (if readable) plus any CLI overrides, without reading PAM or
 writing config/PAM/backups, so a key/phone pairing can be tried first. The
 `--discover` mode prints discovered phones (name, IP:port, model, whether a
@@ -354,6 +370,13 @@ also useful for a firewall/packet-path check before relying on the phone.
   fingerprint (first 128 bits of SHA-256 of the SPKI DER); `deskknock-setup`
   shows the same fingerprint and requires explicit confirmation before pinning
   a key discovered via mDNS.
+- **QR pairing (recommended):** `deskknock-setup --pair` displays a
+  short-lived random pairing nonce in a QR code. The app replies with its
+  public key and an ECDSA signature over
+  `"deskknock-pair/v1\n" || nonce || SPKI DER`; Linux verifies that signature
+  before pinning the key, so a spoofed mDNS advertisement cannot substitute a
+  different key. The QR contains no long-term secret and the nonce is
+  single-use/times out.
 - **Co-presence is probabilistic:** any phone with the key that senses a
   matching vibration sequence can sign; the ±15 ms tolerance is the security
   parameter separating a remote attacker from a phone on the same desk.

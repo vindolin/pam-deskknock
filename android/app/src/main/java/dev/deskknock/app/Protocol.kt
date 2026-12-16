@@ -18,9 +18,11 @@ object Protocol {
     const val MAX_WINDOW_MS = 5_000
     const val DEFAULT_WINDOW_MS = 3500
     private const val SIGN_DOMAIN = "pam_deskknock/v1\n"
+    private const val PAIR_DOMAIN = "deskknock-pair/v1\n"
     private val B64_FLAGS = Base64.NO_WRAP
 
     data class Challenge(val nonce: ByteArray, val windowMs: Int)
+    data class PairQr(val ip: String, val port: Int, val nonce: ByteArray)
 
     private fun canonicalBase64Decode(text: String, expectedBytes: Int): ByteArray? {
         if (text.isEmpty() || text.length % 4 != 0) return null
@@ -81,6 +83,59 @@ object Protocol {
         val arr = JSONArray()
         for (d in deltasMs) arr.put(d)
         obj.put("deltas_ms", arr)
+        obj.put("sig", Base64.encodeToString(signatureDer, B64_FLAGS))
+        return obj.toString().toByteArray(Charsets.UTF_8)
+    }
+
+    private fun isIpLiteral(text: String): Boolean {
+        val noZone = text.substringBefore('%')
+        if (noZone.contains(':')) {
+            return noZone.length <= 45 && noZone.any { it == ':' } &&
+                noZone.all { c ->
+                    c.isDigit() || c.lowercaseChar() in 'a'..'f' || c == ':' || c == '.'
+                }
+        }
+        val parts = noZone.split('.')
+        if (parts.size != 4) return false
+        return parts.all { part ->
+            part.isNotEmpty() && part.length <= 3 &&
+                part.all { it.isDigit() } &&
+                (part.toIntOrNull() ?: 256) in 0..255
+        }
+    }
+
+    /** Parses the Linux pairing QR text: DKPAIR1|<ip>|<port>|<base64 nonce>. */
+    fun parsePairQr(text: String): PairQr? {
+        val parts = text.trim().split('|')
+        if (parts.size != 4 || parts[0] != "DKPAIR1") return null
+        val ip = parts[1]
+        val port = parts[2].toIntOrNull() ?: return null
+        if (port !in 1..65535) return null
+        if (!isIpLiteral(ip)) return null
+        val nonce = canonicalBase64Decode(parts[3], NONCE_LEN) ?: return null
+        return PairQr(ip, port, nonce)
+    }
+
+    /** Signed pairing payload: "deskknock-pair/v1\n" || nonce[32] || SPKI DER. */
+    fun buildPairPayload(nonce: ByteArray, pubSpkiDer: ByteArray): ByteArray {
+        require(nonce.size == NONCE_LEN) { "nonce must be 32 bytes" }
+        require(pubSpkiDer.isNotEmpty()) { "empty public key" }
+        val domain = PAIR_DOMAIN.toByteArray(Charsets.US_ASCII)
+        return domain + nonce + pubSpkiDer
+    }
+
+    fun buildPairResponse(
+        nonce: ByteArray,
+        pubSpkiDer: ByteArray,
+        port: Int,
+        signatureDer: ByteArray,
+    ): ByteArray {
+        val obj = JSONObject()
+        obj.put("v", VERSION)
+        obj.put("type", "pair")
+        obj.put("nonce", Base64.encodeToString(nonce, B64_FLAGS))
+        obj.put("pub", Base64.encodeToString(pubSpkiDer, B64_FLAGS))
+        obj.put("port", port)
         obj.put("sig", Base64.encodeToString(signatureDer, B64_FLAGS))
         return obj.toString().toByteArray(Charsets.UTF_8)
     }

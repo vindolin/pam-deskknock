@@ -167,7 +167,9 @@ class ChallengeServer(
         val allowed = allowedLinuxIp()
         if (allowed.isEmpty()) return true
         val host = address.hostAddress ?: return false
-        return host.equals(allowed, ignoreCase = true)
+        return allowed.split(',', ' ', '\t', '\n', '\r')
+            .filter { it.isNotEmpty() }
+            .any { entry -> host.equals(entry, ignoreCase = true) }
     }
 
     /** Reserve a capture slot; returns false when rate-limited. */

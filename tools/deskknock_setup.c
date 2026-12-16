@@ -8,15 +8,21 @@
 #include "deskknock/crypto.h"
 #include "deskknock/deskknock.h"
 #include "deskknock/log.h"
+#include "deskknock/pair.h"
 #include "deskknock/session.h"
 
 #include <arpa/inet.h>
 #include <curses.h>
+#include <ifaddrs.h>
 #include <ctype.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <net/if.h>
+#include <netinet/in.h>
+#include <poll.h>
 #include <openssl/evp.h>
+#include <openssl/rand.h>
 #include <openssl/x509.h>
 #include <pthread.h>
 #include <signal.h>
@@ -31,6 +37,10 @@
 #include <sys/types.h>
 #include <time.h>
 #include <unistd.h>
+
+#if defined(HAVE_QRENCODE)
+#include <qrencode.h>
+#endif
 
 #define SETUP_DEFAULT_BACKUP_DIR "/var/lib/deskknock/backups"
 #define SETUP_MAX_FILE (1024U * 1024U)
@@ -2852,6 +2862,7 @@ static void usage(FILE *f)
             "  deskknock-setup --status [options]       show installed state\n"
             "  deskknock-setup --test [--conf FILE]     run one live tap test\n"
             "  deskknock-setup --try [options]          test a key/phone with a live tap test (no writes)\n"
+            "  deskknock-setup --pair [options]         pair with the phone by scanning a QR code\n"
             "  sudo deskknock-setup --restore           restore latest PAM/config backup\n"
             "\n"
             "Options:\n"
@@ -2876,6 +2887,8 @@ static void usage(FILE *f)
             "  --discover               List DeskKnock phones found via mDNS and exit\n"
             "  --no-discover            Skip automatic mDNS discovery in the wizard\n"
             "  --no-tui                 Force plain line-based UI even on a TTY\n"
+            "  --pair-ip IP             Local IPv4 address to put in the --pair QR (default: auto)\n"
+            "  --pair-timeout SEC       Seconds to wait for the phone during --pair (default: 120)\n"
             "  --help                   Show this help\n");
 }
 
@@ -3043,11 +3056,256 @@ static int do_test(const char *conf_path)
     return ui_run_live_test(&cfg) == 0 ? 0 : 1;
 }
 
+static int print_pair_qr(const char *text)
+{
+#if defined(HAVE_QRENCODE)
+    QRcode *qr = QRcode_encodeString(text, 0, QR_ECLEVEL_M, QR_MODE_8, 1);
+    if (!qr)
+        return -1;
+    int margin = 4;
+    int n = qr->width + margin * 2;
+    fputs("\033[30m\033[47m", stdout);
+    for (int y = 0; y < n; y += 2) {
+        for (int x = 0; x < n; x++) {
+            int gx = x - margin;
+            int y0 = y - margin;
+            int y1 = y + 1 - margin;
+            int d0 = gx >= 0 && gx < qr->width && y0 >= 0 &&
+                     y0 < qr->width && (qr->data[y0 * qr->width + gx] & 1);
+            int d1 = gx >= 0 && gx < qr->width && y1 >= 0 &&
+                     y1 < qr->width && (qr->data[y1 * qr->width + gx] & 1);
+            if (d0 && d1)
+                fputs("\xe2\x96\x88", stdout);
+            else if (d0)
+                fputs("\xe2\x96\x80", stdout);
+            else if (d1)
+                fputs("\xe2\x96\x84", stdout);
+            else
+                fputc(' ', stdout);
+        }
+        fputc('\n', stdout);
+    }
+    fputs("\033[0m", stdout);
+    fflush(stdout);
+    QRcode_free(qr);
+    return 0;
+#else
+    (void)text;
+    return -1;
+#endif
+}
+
+static int detect_local_ipv4(char *out, size_t cap)
+{
+    struct ifaddrs *ifas = NULL;
+    if (getifaddrs(&ifas) != 0)
+        return -1;
+    int best = -1;
+    char best_ip[INET_ADDRSTRLEN] = { 0 };
+    for (struct ifaddrs *ifa = ifas; ifa; ifa = ifa->ifa_next) {
+        if (!ifa->ifa_addr || ifa->ifa_addr->sa_family != AF_INET)
+            continue;
+        if (!(ifa->ifa_flags & IFF_UP) || (ifa->ifa_flags & IFF_LOOPBACK))
+            continue;
+        struct sockaddr_in *sin = (struct sockaddr_in *)ifa->ifa_addr;
+        uint32_t a = ntohl(sin->sin_addr.s_addr);
+        if ((a >> 24) == 127 || a == 0 || (a >> 16) == 0xa9fe)
+            continue;
+        int score = 1;
+        if ((a >> 24) == 10 || (a >> 20) == 0xac1 || (a >> 16) == 0xc0a8)
+            score = 3;
+        char ip[INET_ADDRSTRLEN];
+        if (!inet_ntop(AF_INET, &sin->sin_addr, ip, sizeof(ip)))
+            continue;
+        if (score > best) {
+            best = score;
+            snprintf(best_ip, sizeof(best_ip), "%s", ip);
+        }
+    }
+    freeifaddrs(ifas);
+    if (best < 0)
+        return -1;
+    snprintf(out, cap, "%s", best_ip);
+    return 0;
+}
+
+static int do_pair(const char *conf_path, const char *pair_ip_opt,
+                   int timeout_s, int yes)
+{
+#if !defined(HAVE_QRENCODE)
+    (void)conf_path; (void)pair_ip_opt; (void)timeout_s; (void)yes;
+    fprintf(stderr,
+            "Pairing mode needs libqrencode (install libqrencode-dev and rebuild).\n");
+    return 1;
+#else
+    char local_ip[64] = { 0 };
+    if (pair_ip_opt && *pair_ip_opt) {
+        struct in_addr a4;
+        if (inet_pton(AF_INET, pair_ip_opt, &a4) != 1) {
+            fprintf(stderr, "invalid --pair-ip (numeric IPv4 required): %s\n",
+                    pair_ip_opt);
+            return 2;
+        }
+        snprintf(local_ip, sizeof(local_ip), "%s", pair_ip_opt);
+    } else if (detect_local_ipv4(local_ip, sizeof(local_ip)) != 0) {
+        fprintf(stderr,
+                "could not detect a LAN IPv4 address; pass --pair-ip IP\n");
+        return 2;
+    }
+    int sock = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+    if (sock < 0) {
+        perror("socket");
+        return 1;
+    }
+    struct sockaddr_in addr;
+    memset(&addr, 0, sizeof(addr));
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = htonl(INADDR_ANY);
+    addr.sin_port = 0;
+    if (bind(sock, (struct sockaddr *)&addr, sizeof(addr)) != 0) {
+        perror("bind");
+        close(sock);
+        return 1;
+    }
+    socklen_t alen = sizeof(addr);
+    if (getsockname(sock, (struct sockaddr *)&addr, &alen) != 0) {
+        perror("getsockname");
+        close(sock);
+        return 1;
+    }
+    uint16_t port = ntohs(addr.sin_port);
+    uint8_t nonce[DK_NONCE_LEN];
+    if (RAND_bytes(nonce, (int)sizeof(nonce)) != 1) {
+        fprintf(stderr, "RAND_bytes failed\n");
+        close(sock);
+        return 1;
+    }
+    char qr_text[256];
+    if (dk_pair_qr_build(local_ip, port, nonce, qr_text, sizeof(qr_text)) != 0) {
+        fprintf(stderr, "cannot build pairing QR payload\n");
+        close(sock);
+        return 1;
+    }
+    printf("Scan this QR code with the DeskKnock app (Pair with Linux):\n\n");
+    if (print_pair_qr(qr_text) != 0) {
+        fprintf(stderr, "QR rendering failed\n");
+        close(sock);
+        return 1;
+    }
+    printf("\nLinux pairing endpoint: %s:%u (waiting up to %d s)...\n",
+           local_ip, (unsigned)port, timeout_s);
+    fflush(stdout);
+
+    char phone_ip[64] = { 0 };
+    char pub_b64[2048] = { 0 };
+    uint16_t phone_port = DK_DEFAULT_PORT;
+    uint64_t deadline = ui_mono_ms() + (uint64_t)timeout_s * 1000ULL;
+    for (;;) {
+        uint64_t now = ui_mono_ms();
+        if (now >= deadline)
+            break;
+        uint64_t remain = deadline - now;
+        struct pollfd pfd = { .fd = sock, .events = POLLIN, .revents = 0 };
+        int pr = poll(&pfd, 1, remain > 1000 ? 1000 : (int)remain);
+        if (pr < 0) {
+            if (errno == EINTR)
+                continue;
+            break;
+        }
+        if (pr == 0)
+            continue;
+        char pkt[DK_MAX_PACKET + 1];
+        struct sockaddr_in peer;
+        socklen_t plen = sizeof(peer);
+        ssize_t n = recvfrom(sock, pkt, sizeof(pkt) - 1, 0,
+                             (struct sockaddr *)&peer, &plen);
+        if (n <= 0)
+            continue;
+        pkt[n] = '\0';
+        char cand_pub[2048] = { 0 };
+        uint16_t cand_port = DK_DEFAULT_PORT;
+        char perr[256] = { 0 };
+        if (dk_pair_response_verify(pkt, (size_t)n, nonce, cand_pub,
+                                    sizeof(cand_pub), &cand_port, perr,
+                                    sizeof(perr)) != 0) {
+            fprintf(stderr, "ignoring pairing packet: %s\n", perr);
+            continue;
+        }
+        char ipbuf[INET_ADDRSTRLEN];
+        if (peer.sin_family != AF_INET ||
+            !inet_ntop(AF_INET, &peer.sin_addr, ipbuf, sizeof(ipbuf))) {
+            fprintf(stderr, "ignoring pairing packet with bad source\n");
+            continue;
+        }
+        snprintf(phone_ip, sizeof(phone_ip), "%s", ipbuf);
+        snprintf(pub_b64, sizeof(pub_b64), "%s", cand_pub);
+        phone_port = cand_port ? cand_port : DK_DEFAULT_PORT;
+        break;
+    }
+    close(sock);
+    if (!pub_b64[0]) {
+        fprintf(stderr, "pairing timed out (no valid phone response)\n");
+        return 1;
+    }
+
+    dk_config_t cfg;
+    if (load_existing_config(conf_path, &cfg) != 0)
+        dk_config_init(&cfg);
+    snprintf(cfg.phone_ip, sizeof(cfg.phone_ip), "%s", phone_ip);
+    cfg.phone_port = phone_port;
+    cfg.public_key_file[0] = '\0';
+    snprintf(cfg.public_key_b64, sizeof(cfg.public_key_b64), "%s", pub_b64);
+    char verr[256] = { 0 };
+    if (dk_config_validate(&cfg, verr, sizeof(verr)) != 0 ||
+        validate_pubkey(&cfg, verr, sizeof(verr)) != 0) {
+        fprintf(stderr, "paired key/config invalid: %s\n", verr);
+        return 1;
+    }
+    char fp[64] = { 0 };
+    config_key_fingerprint(&cfg, fp, sizeof(fp));
+    printf("\nPaired with phone %s (UDP port %u)\nPublic key:\n  %s\n"
+           "Fingerprint:\n  %s\n",
+           phone_ip, (unsigned)phone_port, pub_b64, fp);
+    int write_it = yes;
+    if (!write_it && isatty(STDIN_FILENO)) {
+        char q[PATH_MAX + 128];
+        snprintf(q, sizeof(q),
+                 "Write phone_ip, phone_port, and public_key_b64 to %s?",
+                 conf_path);
+        if (prompt_yesno(q, 1) == 1)
+            write_it = 1;
+    }
+    if (write_it) {
+        sbuf_t text = { 0 };
+        write_config_text(&cfg, &text);
+        char werr[256] = { 0 };
+        uid_t uid = geteuid() == 0 ? 0 : geteuid();
+        gid_t gid = geteuid() == 0 ? 0 : getegid();
+        if (write_atomic(conf_path, text.data ? text.data : "", text.len,
+                         0640, uid, gid, werr, sizeof(werr)) != 0) {
+            fprintf(stderr, "writing %s failed: %s\n", conf_path, werr);
+            sb_free(&text);
+            return 1;
+        }
+        sb_free(&text);
+        printf("Wrote %s (mode 0640)\n", conf_path);
+    } else {
+        printf("\nNot written. Add these lines to %s:\n"
+               "phone_ip = %s\nphone_port = %u\npublic_key_b64 = %s\n",
+               conf_path, phone_ip, (unsigned)phone_port, pub_b64);
+    }
+    return 0;
+#endif
+}
+
 int main(int argc, char **argv)
 {
-    int mode_status = 0, mode_test = 0, mode_try = 0, mode_restore = 0, mode_discover = 0;
+    int mode_status = 0, mode_test = 0, mode_try = 0, mode_pair = 0;
+    int mode_restore = 0, mode_discover = 0;
     int yes = 0, dry_run = 0, skip_test = 0, force = 0, debug = 0;
     int no_discover = 0;
+    int pair_timeout = 120;
+    const char *pair_ip = NULL;
     const char *conf_path = DK_DEFAULT_CONF;
     const char *pam_opt = NULL;
     const char *backup_root = SETUP_DEFAULT_BACKUP_DIR;
@@ -3066,6 +3324,18 @@ int main(int argc, char **argv)
             mode_test = 1;
         } else if (strcmp(a, "--try") == 0) {
             mode_try = 1;
+        } else if (strcmp(a, "--pair") == 0) {
+            mode_pair = 1;
+        } else if (strcmp(a, "--pair-ip") == 0 && i + 1 < argc) {
+            pair_ip = argv[++i];
+        } else if (strcmp(a, "--pair-timeout") == 0 && i + 1 < argc) {
+            char *end = NULL;
+            long v = strtol(argv[++i], &end, 10);
+            if (!end || *end || v < 1 || v > 3600) {
+                fprintf(stderr, "invalid --pair-timeout (1..3600 seconds)\n");
+                return 2;
+            }
+            pair_timeout = (int)v;
         } else if (strcmp(a, "--restore") == 0) {
             mode_restore = 1;
         } else if (strcmp(a, "--yes") == 0) {
@@ -3120,14 +3390,16 @@ int main(int argc, char **argv)
         }
     }
 
-    if (mode_status + mode_test + mode_try + (int)mode_restore +
-            mode_discover > 1) {
+    if (mode_status + mode_test + mode_try + mode_pair +
+            (int)mode_restore + mode_discover > 1) {
         fprintf(stderr,
-                "Use only one of --status, --test, --try, --restore, --discover\n");
+                "Use only one of --status, --test, --try, --pair, --restore, --discover\n");
         return 2;
     }
     if (mode_discover)
         return do_discover();
+    if (mode_pair)
+        return do_pair(conf_path, pair_ip, pair_timeout, yes);
     if (mode_restore) {
         char err[512] = { 0 };
         if (restore_backup_dir(backup_root, conf_path, pam_opt, err,

@@ -11,11 +11,16 @@ CPPFLAGS += -Iinclude -D_GNU_SOURCE $(shell $(PKG_CONFIG) --cflags openssl 2>/de
 CRYPTO_LIBS := $(shell $(PKG_CONFIG) --libs openssl 2>/dev/null || echo -lcrypto)
 NCURSES_CFLAGS := $(shell $(PKG_CONFIG) --cflags ncursesw 2>/dev/null)
 NCURSES_LIBS := $(shell $(PKG_CONFIG) --libs ncursesw 2>/dev/null || echo -lncursesw)
+QR_CFLAGS := $(shell $(PKG_CONFIG) --cflags libqrencode 2>/dev/null)
+QR_LIBS := $(shell $(PKG_CONFIG) --libs libqrencode 2>/dev/null)
+ifneq ($(strip $(QR_LIBS)),)
+CPPFLAGS += -DHAVE_QRENCODE
+endif
 
 BUILD := build
 
 LIB_SRCS := src/base64.c src/json.c src/log.c src/protocol.c src/config.c \
-            src/crypto.c src/capture.c src/session.c
+            src/crypto.c src/capture.c src/session.c src/pair.c
 LIB_OBJS := $(LIB_SRCS:src/%.c=$(BUILD)/%.o)
 PAM_OBJ := $(BUILD)/pam_deskknock.o
 TOOLS := $(BUILD)/deskknock-keygen $(BUILD)/deskknock-sim-phone $(BUILD)/deskknock-auth $(BUILD)/deskknock-setup
@@ -57,7 +62,7 @@ $(BUILD)/deskknock-auth: tools/deskknock_auth.c $(BUILD)/libdeskknock.a | $(BUIL
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) $(HARDENING) -fPIE -pie $(LDFLAGS_HARDENING) -o $@ $< $(BUILD)/libdeskknock.a $(CRYPTO_LIBS)
 
 $(BUILD)/deskknock-setup: tools/deskknock_setup.c $(BUILD)/libdeskknock.a | $(BUILD)
-	$(CC) $(CPPFLAGS) $(NCURSES_CFLAGS) $(CFLAGS) $(WARNINGS) $(HARDENING) -fPIE -pie $(LDFLAGS_HARDENING) -o $@ $< $(BUILD)/libdeskknock.a $(CRYPTO_LIBS) $(NCURSES_LIBS) -lpthread
+	$(CC) $(CPPFLAGS) $(NCURSES_CFLAGS) $(QR_CFLAGS) $(CFLAGS) $(WARNINGS) $(HARDENING) -fPIE -pie $(LDFLAGS_HARDENING) -o $@ $< $(BUILD)/libdeskknock.a $(CRYPTO_LIBS) $(NCURSES_LIBS) $(QR_LIBS) -lpthread
 
 $(BUILD)/test_%: tests/test_%.c $(BUILD)/libdeskknock.a tests/test_util.h | $(BUILD)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) $(HARDENING) -fPIE -pie $(LDFLAGS_HARDENING) -o $@ $< $(BUILD)/libdeskknock.a $(CRYPTO_LIBS) -lpthread -ldl

@@ -34,5 +34,6 @@ android {
 dependencies {
     // The app itself uses only framework APIs (org.json, Android Keystore,
     // android.app.Activity/Service) so it has no external runtime deps.
+    implementation("com.google.zxing:core:3.5.3")
     testImplementation("junit:junit:4.13.2")
 }

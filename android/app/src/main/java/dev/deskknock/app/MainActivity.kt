@@ -30,7 +30,10 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import java.net.DatagramPacket
+import java.net.DatagramSocket
 import java.net.Inet4Address
+import java.net.InetAddress
 import java.net.NetworkInterface
 import kotlin.math.roundToInt
 
@@ -40,6 +43,7 @@ class MainActivity : Activity() {
     private lateinit var keyView: TextView
     private lateinit var fingerprintView: TextView
     private lateinit var startButton: Button
+    private lateinit var allowEdit: EditText
     private lateinit var stopButton: Button
     private var keyInfo: DeskKnockCrypto.PublicKeyInfo? = null
 
@@ -220,6 +224,26 @@ class MainActivity : Activity() {
         keyButtons.addView(regenButton, wrapWithMargins(4))
         root.addView(keyButtons)
 
+        val pairButton = Button(this).apply {
+            text = "Pair with Linux"
+            setPixelFontSize(9f)
+            typeface = pixelFont
+            stylePixelButton(R.drawable.btn_pixel_green)
+            setOnClickListener {
+                startActivityForResult(
+                    Intent(this@MainActivity, QrScanActivity::class.java),
+                    REQ_QR_SCAN,
+                )
+            }
+        }
+        root.addView(
+            pairButton,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { setMargins(dp(4), dp(10), dp(4), dp(4)) },
+        )
+
         root.addView(TextView(this).apply {
             text = "Keep the service running while the phone is locked. Linux sends a UDP challenge to this phone's LAN IP on port ${Protocol.DEFAULT_PORT}; the phone captures Z-axis vibration for the requested window and signs the tap timing with its P-256 Keystore key."
             setPixelFontSize(9f)
@@ -229,15 +253,15 @@ class MainActivity : Activity() {
 
         val prefs = getSharedPreferences(ChallengeServer.PREFS_NAME, Context.MODE_PRIVATE)
         root.addView(TextView(this).apply {
-            text = "Allowed Linux host IP (optional; empty = any LAN host):"
+            text = "Allowed Linux host IPs (comma-separated; empty = any LAN host):"
             setPixelFontSize(9f)
             typeface = pixelFontBold
             setPadding(0, dp(16), 0, dp(4))
         })
         val allowRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        val allowEdit = EditText(this).apply {
+        allowEdit = EditText(this).apply {
             setText(prefs.getString(ChallengeServer.KEY_ALLOWED_LINUX_IP, ""))
-            hint = "e.g. 192.168.1.20"
+            hint = "e.g. 192.168.1.20,192.168.1.21"
             setSingleLine(true)
             setPixelFontSize(9f)
             typeface = pixelFont
@@ -249,13 +273,18 @@ class MainActivity : Activity() {
             typeface = pixelFont
             stylePixelButton(R.drawable.btn_pixel_blue)
             setOnClickListener {
-                val v = allowEdit.text.toString().trim()
-                if (v.isNotEmpty() && !isIpLiteral(v)) {
-                    toast("Enter a numeric IPv4 or IPv6 address")
+                val raw = allowEdit.text.toString().trim()
+                val entries = raw.split(',', ' ', '\t')
+                    .map { it.trim() }
+                    .filter { it.isNotEmpty() }
+                if (entries.any { !isIpLiteral(it) }) {
+                    toast("Enter numeric IPv4/IPv6 addresses separated by commas")
                     return@setOnClickListener
                 }
+                val v = entries.joinToString(",")
+                allowEdit.setText(v)
                 prefs.edit().putString(ChallengeServer.KEY_ALLOWED_LINUX_IP, v).apply()
-                toast(if (v.isEmpty()) "Allowed any LAN host" else "Allowed only $v")
+                toast(if (v.isEmpty()) "Allowed any LAN host" else "Allowed: $v")
             }
         }
         allowRow.addView(allowEdit, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
@@ -529,6 +558,84 @@ class MainActivity : Activity() {
         stopButton.translationY = if (!running) pressDropPx() else 0f
     }
 
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQ_QR_SCAN && resultCode == RESULT_OK) {
+            val qrText = data?.getStringExtra(QrScanActivity.EXTRA_QR_TEXT) ?: return
+            handlePairQr(qrText)
+        }
+    }
+
+    private fun handlePairQr(qrText: String) {
+        val qr = Protocol.parsePairQr(qrText)
+        if (qr == null) {
+            toast("Not a DeskKnock pairing QR code")
+            return
+        }
+        Thread {
+            try {
+                val info = keyInfo ?: DeskKnockCrypto.getOrCreateKey()
+                runOnUiThread {
+                    AlertDialog.Builder(this)
+                        .setTitle("Pair with Linux?")
+                        .setMessage(
+                            "Allow Linux machine ${qr.ip}:${qr.port} to pair with this phone?\n\n" +
+                                "Key fingerprint:\n${info.fingerprint}",
+                        )
+                        .setPositiveButton("Pair") { _, _ -> sendPairResponse(qr, info) }
+                        .setNegativeButton("Cancel", null)
+                        .show()
+                }
+            } catch (e: Exception) {
+                runOnUiThread { toast("Key unavailable: ${e.message}") }
+            }
+        }.start()
+    }
+
+    private fun sendPairResponse(qr: Protocol.PairQr, info: DeskKnockCrypto.PublicKeyInfo) {
+        Thread {
+            try {
+                val payload = Protocol.buildPairPayload(qr.nonce, info.spkiDer)
+                val sig = DeskKnockCrypto.sign(payload)
+                val pkt = Protocol.buildPairResponse(
+                    qr.nonce,
+                    info.spkiDer,
+                    Protocol.DEFAULT_PORT,
+                    sig,
+                )
+                val addr = InetAddress.getByName(qr.ip)
+                DatagramSocket().use { sock ->
+                    sock.soTimeout = 2000
+                    val dp = DatagramPacket(pkt, pkt.size, addr, qr.port)
+                    sock.send(dp)
+                    Thread.sleep(250)
+                    sock.send(dp)
+                }
+                val prefs = getSharedPreferences(
+                    ChallengeServer.PREFS_NAME,
+                    Context.MODE_PRIVATE,
+                )
+                val cur = prefs.getString(ChallengeServer.KEY_ALLOWED_LINUX_IP, "")
+                    ?.trim().orEmpty()
+                val entries = cur.split(',', ' ', '\t')
+                    .map { it.trim() }
+                    .filter { it.isNotEmpty() }
+                    .toMutableList()
+                if (entries.none { it.equals(qr.ip, ignoreCase = true) }) {
+                    entries.add(qr.ip)
+                }
+                val joined = entries.joinToString(",")
+                prefs.edit().putString(ChallengeServer.KEY_ALLOWED_LINUX_IP, joined).apply()
+                runOnUiThread {
+                    if (::allowEdit.isInitialized) allowEdit.setText(joined)
+                    toast("Paired with ${qr.ip}. Keep the listener running on the phone.")
+                }
+            } catch (e: Exception) {
+                runOnUiThread { toast("Pairing failed: ${e.message}") }
+            }
+        }.start()
+    }
+
     private fun isIpLiteral(s: String): Boolean {
         val noZone = s.substringBefore('%')
         if (noZone.contains(':')) {
@@ -547,4 +654,8 @@ class MainActivity : Activity() {
 
     private fun dp(value: Int): Int =
         (value * resources.displayMetrics.density).toInt()
+
+    companion object {
+        private const val REQ_QR_SCAN = 44
+    }
 }

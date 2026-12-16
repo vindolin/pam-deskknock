@@ -218,7 +218,15 @@ grep -q 'set exactly one of public_key_file or public_key_b64' "$TMP/trybad.out"
 [ ! -e "$TMP/try-missing.conf" ] || fail "--try created a config file"
 pass "--try validates without writing"
 
-# --- 12. ncurses TUI smoke test via PTY ---
+# --- 12. --pair times out cleanly without writing config ---
+if ./build/deskknock-setup --pair --pair-ip 127.0.0.1 --pair-timeout 1 \
+    --conf "$TMP/pair-missing.conf" </dev/null > "$TMP/pair.out" 2>&1; then
+    fail "--pair succeeded without a phone"
+fi
+[ ! -e "$TMP/pair-missing.conf" ] || fail "--pair wrote config on timeout"
+pass "--pair timeout handling"
+
+# --- 13. ncurses TUI smoke test via PTY ---
 DK_TEST_PUB="$PUB" python3 tests/test_setup_tui.py
 
 echo "test_setup: all checks passed"

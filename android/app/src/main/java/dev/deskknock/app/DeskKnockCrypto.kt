@@ -28,6 +28,7 @@ object DeskKnockCrypto {
         val spkiBase64: String,
         val pem: String,
         val fingerprint: String,
+        val spkiDer: ByteArray,
     )
 
     /** First 128 bits of SHA-256(SPKI DER), grouped as XXXX... 8 hex groups. */
@@ -102,7 +103,7 @@ object DeskKnockCrypto {
             b64.chunked(64).forEach { append(it).append('\n') }
             append("-----END PUBLIC KEY-----\n")
         }
-        return PublicKeyInfo(b64, pem, fingerprintOf(spki))
+        return PublicKeyInfo(b64, pem, fingerprintOf(spki), spki)
     }
 
     @Synchronized

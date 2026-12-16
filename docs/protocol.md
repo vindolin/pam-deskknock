@@ -86,6 +86,44 @@ entry and `--discover` (plain listing) are also available when Avahi is not
 installed. If the Android key is regenerated, restart the listener to update
 the advertisement.
 
+## 2b. QR pairing (optional onboarding)
+
+`deskknock-setup --pair` creates a one-time pairing session: it binds an
+ephemeral UDP port, generates a random 32-byte nonce, and displays this text
+as a QR code:
+
+```
+DKPAIR1|<linux-ip>|<udp-port>|<base64 32-byte nonce>
+```
+
+The Android app's **Pair with Linux** scanner parses the QR and sends a UDP
+packet to `<linux-ip>:<udp-port>`:
+
+```json
+{"v":1,"type":"pair","nonce":"<same base64 nonce>","pub":"<base64 SPKI DER>","port":47653,"sig":"<base64 DER ECDSA signature>"}
+```
+
+The signature is ECDSA P-256 / SHA-256 over:
+
+| Offset | Length | Contents |
+|---|---|---|
+| 0 | 18 | ASCII domain separator `deskknock-pair/v1\n` (includes trailing LF) |
+| 18 | 32 | Raw pairing nonce bytes |
+| 50 | variable | SPKI DER bytes of `pub` |
+
+Linux verifies the nonce (constant-time), that `pub` is a P-256 SPKI key, and
+the signature over the payload; it then uses the packet source IPv4 address
+as `phone_ip`, verifies `port` (1..65535, default 47653), and offers to write
+`phone_ip`, `phone_port`, and `public_key_b64` to `/etc/pam_deskknock.conf`.
+The app adds `<linux-ip>` to its allowed-peer list. Pairing packets are
+ignored if invalid; the session expires after `--pair-timeout` seconds
+(default 120). The pairing domain is distinct from the authentication
+signing domain (`pam_deskknock/v1\n`) to prevent cross-protocol replay.
+
+`--pair-ip IP` overrides the advertised local IPv4 address (otherwise the
+first usable LAN IPv4 is auto-detected). The QR code is rendered with
+libqrencode using ANSI white-background/black-module half blocks.
+
 ## 3. Error (Android → Linux)
 
 The phone may answer a valid challenge without a signature when it cannot
