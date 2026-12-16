@@ -15,6 +15,8 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.view.Gravity
+import android.view.HapticFeedbackConstants
+import android.view.MotionEvent
 import android.util.TypedValue
 import android.view.WindowInsets
 import android.widget.Button
@@ -109,19 +111,22 @@ class MainActivity : Activity() {
         }
         root.addView(infoView)
 
-        val buttonRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val buttonRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            clipChildren = false
+        }
         startButton = Button(this).apply {
             text = "Start"
             setPixelFontSize(16f)
             typeface = pixelFont
-            stylePixelButton(R.drawable.btn_pixel_green)
+            stylePixelButton(R.drawable.btn_pixel_green, latched = true)
             setOnClickListener { startListener() }
         }
         stopButton = Button(this).apply {
             text = "Stop"
             setPixelFontSize(16f)
             typeface = pixelFont
-            stylePixelButton(R.drawable.btn_pixel_red)
+            stylePixelButton(R.drawable.btn_pixel_red, latched = true)
             setOnClickListener { stopListener() }
         }
         fun weightedWithMargins(weight: Float, marginDp: Int) =
@@ -140,7 +145,7 @@ class MainActivity : Activity() {
         root.addView(buttonRow)
 
         root.addView(TextView(this).apply {
-            text = "Public key for /etc/pam_desknock.conf (public_key_b64)"
+            text = "Public key for:\n/etc/pam_desknock.conf (public_key_b64)"
             setPixelFontSize(12f)
             typeface = pixelFontBold
             setPadding(0, dp(20), 0, dp(6))
@@ -159,6 +164,7 @@ class MainActivity : Activity() {
         val keyButtons = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_HORIZONTAL
+            clipChildren = false
         }
         val copyKeyButton = Button(this).apply {
             text = "Copy key"
@@ -228,16 +234,14 @@ class MainActivity : Activity() {
     }
 
     private fun startListener() {
-        startButton.isEnabled = false
-        stopButton.isEnabled = true
+        applyListenerButtonState(true)
         val intent = Intent(this, DeskKnockService::class.java)
             .setAction(DeskKnockService.ACTION_START)
         startForegroundService(intent)
     }
 
     private fun stopListener() {
-        startButton.isEnabled = true
-        stopButton.isEnabled = false
+        applyListenerButtonState(false)
         val intent = Intent(this, DeskKnockService::class.java)
             .setAction(DeskKnockService.ACTION_STOP)
         startService(intent)
@@ -258,10 +262,7 @@ class MainActivity : Activity() {
         val running = DeskKnockService.running
         infoView.text = "Phone LAN IP: $ipText\nUDP port: ${Protocol.DEFAULT_PORT}\nService: $serviceText"
         statusView.text = if (running) "Listening" else "Stopped"
-        if (::startButton.isInitialized) {
-            startButton.isEnabled = !running
-            stopButton.isEnabled = running
-        }
+        applyListenerButtonState(running)
     }
 
     private fun showKey(info: DeskKnockCrypto.PublicKeyInfo) {
@@ -356,7 +357,7 @@ class MainActivity : Activity() {
         paint.isSubpixelText = false
     }
 
-    private fun Button.stylePixelButton(backgroundRes: Int) {
+    private fun Button.stylePixelButton(backgroundRes: Int, latched: Boolean = false) {
         setBackgroundResource(backgroundRes)
         setTextColor(getColorStateList(R.color.btn_pixel_text))
         stateListAnimator = null
@@ -370,6 +371,45 @@ class MainActivity : Activity() {
         // bottom; pad beyond those so text stays inside the bright fill.
         setPadding(dp(12), 0, dp(12), dp(10))
         includeFontPadding = false
+
+        // Chunky pixel press: drop by ~3dp (8px on this device).
+        // Start/Stop buttons latch down while active (enabled); copy-style
+        // buttons show a temporary stepped release back up.
+        val pressDrop = dp(3).toFloat()
+        if (latched)
+            translationY = if (isEnabled) 0f else pressDrop
+        setOnTouchListener { view, event ->
+            if (!view.isEnabled) return@setOnTouchListener false
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    (view.tag as? Runnable)?.let { view.removeCallbacks(it) }
+                    view.tag = null
+                    view.translationY = pressDrop
+                    view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    (view.tag as? Runnable)?.let { view.removeCallbacks(it) }
+                    view.tag = null
+                    view.translationY = when {
+                        latched && !view.isEnabled -> pressDrop
+                        else -> 0f
+                    }
+                }
+            }
+            false
+        }
+    }
+
+    private fun pressDropPx(): Float = dp(3).toFloat()
+
+    private fun applyListenerButtonState(running: Boolean) {
+        if (!::startButton.isInitialized || !::stopButton.isInitialized) return
+        startButton.isEnabled = !running
+        stopButton.isEnabled = running
+        // The active/enabled Start or Stop control stays raised (unpushed);
+        // the inactive/disabled control stays pushed down (sunken).
+        startButton.translationY = if (running) pressDropPx() else 0f
+        stopButton.translationY = if (!running) pressDropPx() else 0f
     }
 
     private fun dp(value: Int): Int =
