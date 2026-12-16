@@ -7,3 +7,4 @@ android/local.properties
 *.iml
 
 android/.kotlin/
+scratchpad/
