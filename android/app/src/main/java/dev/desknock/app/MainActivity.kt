@@ -14,6 +14,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.view.Gravity
 import android.util.TypedValue
 import android.view.WindowInsets
 import android.widget.Button
@@ -110,21 +111,28 @@ class MainActivity : Activity() {
 
         val buttonRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         startButton = Button(this).apply {
-            text = "Start listening"
-            setPixelFontSize(9f)
+            text = "Start"
+            setPixelFontSize(16f)
             typeface = pixelFont
             stylePixelButton(R.drawable.btn_pixel_green)
             setOnClickListener { startListener() }
         }
         stopButton = Button(this).apply {
             text = "Stop"
-            setPixelFontSize(9f)
+            setPixelFontSize(16f)
             typeface = pixelFont
             stylePixelButton(R.drawable.btn_pixel_red)
             setOnClickListener { stopListener() }
         }
         fun weightedWithMargins(weight: Float, marginDp: Int) =
             LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, weight).apply {
+                setMargins(dp(marginDp), 0, dp(marginDp), 0)
+            }
+        fun wrapWithMargins(marginDp: Int) =
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply {
                 setMargins(dp(marginDp), 0, dp(marginDp), 0)
             }
         buttonRow.addView(startButton, weightedWithMargins(1f, 6))
@@ -148,7 +156,10 @@ class MainActivity : Activity() {
         }
         root.addView(keyView)
 
-        val keyButtons = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val keyButtons = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_HORIZONTAL
+        }
         val copyKeyButton = Button(this).apply {
             text = "Copy key"
             setPixelFontSize(9f)
@@ -170,9 +181,9 @@ class MainActivity : Activity() {
             stylePixelButton(R.drawable.btn_pixel_yellow)
             setOnClickListener { confirmRegenerate() }
         }
-        keyButtons.addView(copyKeyButton, weightedWithMargins(1f, 4))
-        keyButtons.addView(copyConfigButton, weightedWithMargins(1f, 4))
-        keyButtons.addView(regenButton, weightedWithMargins(1f, 4))
+        keyButtons.addView(copyKeyButton, wrapWithMargins(4))
+        keyButtons.addView(copyConfigButton, wrapWithMargins(4))
+        keyButtons.addView(regenButton, wrapWithMargins(4))
         root.addView(keyButtons)
 
         root.addView(TextView(this).apply {
@@ -351,9 +362,13 @@ class MainActivity : Activity() {
         stateListAnimator = null
         elevation = 0f
         isAllCaps = true
+        minWidth = 0
+        minimumWidth = 0
         minHeight = 0
         minimumHeight = 0
-        setPadding(dp(4), 0, dp(4), 0)
+        // The 9-patch has ~9dp fixed bevel on left/right and ~21dp on the
+        // bottom; pad beyond those so text stays inside the bright fill.
+        setPadding(dp(12), 0, dp(12), dp(12))
         includeFontPadding = false
     }
 
