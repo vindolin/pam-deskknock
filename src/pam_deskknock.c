@@ -13,6 +13,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <syslog.h>
+#include <unistd.h>
 
 #define PAM_DESKKNOCK_EXPORT __attribute__((visibility("default")))
 
@@ -32,6 +33,8 @@ typedef struct {
     pam_handle_t *pamh;
     int enabled;
     int have_last;
+    int ansi;
+    int frames;
     uint32_t last_ms;
 } pam_countdown_t;
 
@@ -64,7 +67,13 @@ static void pam_countdown_cb(void *user, uint32_t elapsed_ms,
         : 100;
     if (pct > 100)
         pct = 100;
-    if (pam_info(cd->pamh, "[%s] %u%%", bar, (unsigned)pct) != PAM_SUCCESS)
+    char msg[128];
+    const char *prefix = "";
+    if (cd->ansi && cd->frames > 0)
+        prefix = "\r\033[1A\033[2K";
+    snprintf(msg, sizeof(msg), "%s[%s] %u%%", prefix, bar, (unsigned)pct);
+    cd->frames++;
+    if (pam_info(cd->pamh, "%s", msg) != PAM_SUCCESS)
         cd->enabled = 0;
 }
 
@@ -174,6 +183,9 @@ PAM_DESKKNOCK_EXPORT int pam_sm_authenticate(pam_handle_t *pamh, int flags,
         .pamh = pamh,
         .enabled = 1,
         .have_last = 0,
+        .ansi = isatty(STDIN_FILENO) || isatty(STDOUT_FILENO) ||
+                isatty(STDERR_FILENO),
+        .frames = 0,
         .last_ms = 0,
     };
     if (pam_info(pamh, "Knock, Knock Who's There?") != PAM_SUCCESS) {
