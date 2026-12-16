@@ -12,6 +12,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <syslog.h>
 #include <unistd.h>
 
@@ -34,11 +35,26 @@ typedef struct {
     int enabled;
     int have_last;
     int ansi;
+    int utf8;
     int frames;
     uint32_t last_ms;
+    const char *prompt;
 } pam_countdown_t;
 
 #define PAM_PROGRESS_BAR_WIDTH 20
+
+static int locale_is_utf8(void)
+{
+    const char *loc = getenv("LC_ALL");
+    if (!loc || !*loc)
+        loc = getenv("LC_CTYPE");
+    if (!loc || !*loc)
+        loc = getenv("LANG");
+    if (!loc)
+        return 0;
+    return strcasestr(loc, "utf-8") != NULL ||
+           strcasestr(loc, "utf8") != NULL;
+}
 
 static void pam_countdown_cb(void *user, uint32_t elapsed_ms,
                              uint32_t window_ms)
@@ -52,26 +68,58 @@ static void pam_countdown_cb(void *user, uint32_t elapsed_ms,
     cd->have_last = 1;
     cd->last_ms = elapsed;
 
-    uint32_t filled = window_ms
-        ? (uint32_t)(((uint64_t)elapsed * PAM_PROGRESS_BAR_WIDTH +
-                      window_ms - 1) / window_ms)
-        : PAM_PROGRESS_BAR_WIDTH;
-    if (filled > PAM_PROGRESS_BAR_WIDTH)
-        filled = PAM_PROGRESS_BAR_WIDTH;
-    char bar[PAM_PROGRESS_BAR_WIDTH + 1];
-    for (uint32_t i = 0; i < PAM_PROGRESS_BAR_WIDTH; i++)
-        bar[i] = i < filled ? '#' : '-';
-    bar[PAM_PROGRESS_BAR_WIDTH] = '\0';
+    char bar[PAM_PROGRESS_BAR_WIDTH * 3 + 1];
+    if (cd->utf8) {
+        static const char *const eighth[8] = {
+            "\xe2\x96\x8f", "\xe2\x96\x8e", "\xe2\x96\x8d",
+            "\xe2\x96\x8c", "\xe2\x96\x8b", "\xe2\x96\x8a",
+            "\xe2\x96\x89", "\xe2\x96\x88",
+        };
+        uint32_t units = window_ms
+            ? (uint32_t)(((uint64_t)elapsed * PAM_PROGRESS_BAR_WIDTH * 8 +
+                          window_ms - 1) / window_ms)
+            : PAM_PROGRESS_BAR_WIDTH * 8;
+        if (units > PAM_PROGRESS_BAR_WIDTH * 8)
+            units = PAM_PROGRESS_BAR_WIDTH * 8;
+        uint32_t full = units / 8;
+        uint32_t rem = units % 8;
+        size_t o = 0;
+        for (uint32_t i = 0; i < PAM_PROGRESS_BAR_WIDTH; i++) {
+            const char *ch;
+            if (i < full)
+                ch = eighth[7];
+            else if (i == full && rem > 0)
+                ch = eighth[rem - 1];
+            else
+                ch = "\xe2\x96\x91"; /* light shade, empty cell */
+            size_t cl = strlen(ch);
+            memcpy(bar + o, ch, cl);
+            o += cl;
+        }
+        bar[o] = '\0';
+    } else {
+        uint32_t filled = window_ms
+            ? (uint32_t)(((uint64_t)elapsed * PAM_PROGRESS_BAR_WIDTH +
+                          window_ms - 1) / window_ms)
+            : PAM_PROGRESS_BAR_WIDTH;
+        if (filled > PAM_PROGRESS_BAR_WIDTH)
+            filled = PAM_PROGRESS_BAR_WIDTH;
+        for (uint32_t i = 0; i < PAM_PROGRESS_BAR_WIDTH; i++)
+            bar[i] = i < filled ? '#' : '-';
+        bar[PAM_PROGRESS_BAR_WIDTH] = '\0';
+    }
     uint32_t pct = window_ms
         ? (uint32_t)(((uint64_t)elapsed * 100 + window_ms - 1) / window_ms)
         : 100;
     if (pct > 100)
         pct = 100;
-    char msg[128];
+    char msg[160];
     const char *prefix = "";
     if (cd->ansi && cd->frames > 0)
         prefix = "\r\033[1A\033[2K";
-    snprintf(msg, sizeof(msg), "%s[%s] %u%%", prefix, bar, (unsigned)pct);
+    snprintf(msg, sizeof(msg), "%s%s [%s] %u%%",
+             prefix, cd->prompt ? cd->prompt : "Knock, Knock Who's There?",
+             bar, (unsigned)pct);
     cd->frames++;
     if (pam_info(cd->pamh, "%s", msg) != PAM_SUCCESS)
         cd->enabled = 0;
@@ -185,13 +233,11 @@ PAM_DESKKNOCK_EXPORT int pam_sm_authenticate(pam_handle_t *pamh, int flags,
         .have_last = 0,
         .ansi = isatty(STDIN_FILENO) || isatty(STDOUT_FILENO) ||
                 isatty(STDERR_FILENO),
+        .utf8 = locale_is_utf8(),
         .frames = 0,
         .last_ms = 0,
+        .prompt = "Knock, Knock Who's There?",
     };
-    if (pam_info(pamh, "Knock, Knock Who's There?") != PAM_SUCCESS) {
-        dk_log(DK_LOG_DEBUG, "pam_info(\"Knock, Knock Who's There?\") was not delivered");
-        countdown.enabled = 0;
-    }
 
     dk_session_result_t res;
     if (dk_session_run_ex(&cfg, cap, &res, cfg.debug, pam_countdown_cb,
