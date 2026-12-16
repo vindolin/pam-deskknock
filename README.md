@@ -360,6 +360,14 @@ also useful for a firewall/packet-path check before relying on the phone.
 - **Clock sync:** not needed; only relative intervals on each device are
   compared.
 
+## AI usage disclaimer
+
+Parts of this project (code, tests, documentation, and UI review) were created
+or refined with the help of AI coding assistants. AI-generated output can
+contain mistakes or security issues, so review the source and test it in your
+own environment before relying on it. This project is provided as-is, without
+warranty; use it at your own risk.
+
 ## Troubleshooting
 
 - **Always falls back to password / timeout:** verify phone IP/port, that the
