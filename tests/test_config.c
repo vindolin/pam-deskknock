@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 static int write_temp(const char *content, char *path, size_t pathlen)
@@ -97,6 +98,21 @@ static void test_valid_file(void)
     CHECK_UINT_EQ(c.key_code, 29);
     CHECK(dk_config_set_option(&c, "max_extra_taps", "0", oerr, sizeof(oerr)) == 0);
     CHECK_UINT_EQ(c.max_extra_taps, 0);
+
+    /* window_ms must stay within the range the Android app accepts. */
+    dk_config_t wc;
+    dk_config_init(&wc);
+    snprintf(wc.phone_ip, sizeof(wc.phone_ip), "127.0.0.1");
+    snprintf(wc.public_key_b64, sizeof(wc.public_key_b64), "AAAA");
+    char werr[128] = { 0 };
+    wc.window_ms = 500;
+    CHECK(dk_config_validate(&wc, werr, sizeof(werr)) == 0);
+    wc.window_ms = 5000;
+    CHECK(dk_config_validate(&wc, werr, sizeof(werr)) == 0);
+    wc.window_ms = 499;
+    CHECK(dk_config_validate(&wc, werr, sizeof(werr)) != 0);
+    wc.window_ms = 5001;
+    CHECK(dk_config_validate(&wc, werr, sizeof(werr)) != 0);
 }
 
 static void test_invalid_file(void)
@@ -108,6 +124,8 @@ static void test_invalid_file(void)
         "phone_ip = 192.168.1.1\n",
         "phone_ip = 192.168.1.1\npublic_key_file = /a\npublic_key_b64 = AAAA\n",
         "phone_ip = 192.168.1.1\npublic_key_b64 = AAAA\nwindow_ms = 50\n",
+        "phone_ip = 192.168.1.1\npublic_key_b64 = AAAA\nwindow_ms = 499\n",
+        "phone_ip = 192.168.1.1\npublic_key_b64 = AAAA\nwindow_ms = 5001\n",
         "phone_ip = 192.168.1.1\npublic_key_b64 = AAAA\ntolerance_ms = 1001\n",
         "phone_ip = 192.168.1.1\npublic_key_b64 = AAAA\nmin_taps = 3\n",
         "phone_ip = 192.168.1.1\npublic_key_b64 = AAAA\nmin_taps = 8\nmax_taps = 6\n",
@@ -136,10 +154,40 @@ static void test_invalid_file(void)
                               sizeof(err)) != 0);
 }
 
+static void test_untrusted_config_file(void)
+{
+    const char *content =
+        "phone_ip = 192.168.1.1\npublic_key_b64 = AAAA\n";
+    char path[64];
+    char err[256] = { 0 };
+    CHECK(write_temp(content, path, sizeof(path)) == 0);
+    CHECK(chmod(path, 0666) == 0);
+    dk_config_t c;
+    dk_config_init(&c);
+    CHECK(dk_config_load_file(&c, path, err, sizeof(err)) != 0);
+    unlink(path);
+
+    char realpath_buf[64];
+    CHECK(write_temp(content, realpath_buf, sizeof(realpath_buf)) == 0);
+    char link_path[] = "/tmp/desknock_cfg_link_XXXXXX";
+    int fd = mkstemp(link_path);
+    CHECK(fd >= 0);
+    if (fd >= 0)
+        close(fd);
+    unlink(link_path);
+    CHECK(symlink(realpath_buf, link_path) == 0);
+    dk_config_init(&c);
+    err[0] = '\0';
+    CHECK(dk_config_load_file(&c, link_path, err, sizeof(err)) != 0);
+    unlink(link_path);
+    unlink(realpath_buf);
+}
+
 int main(void)
 {
     test_defaults();
     test_valid_file();
     test_invalid_file();
+    test_untrusted_config_file();
     return TEST_SUMMARY();
 }

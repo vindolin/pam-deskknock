@@ -57,7 +57,7 @@ grep -q 'Already configured; nothing to change' "$TMP/apply2.out" || fail "idemp
 [ "$(grep -c pam_desknock.so "$PAM1")" -eq 1 ] || fail "idempotent rerun duplicated line"
 pass "idempotent rerun"
 
-./build/desknock-setup --restore --backup-dir "$BK1" > "$TMP/restore.out"
+./build/desknock-setup --restore --backup-dir "$BK1" --conf "$CONF1" --pam-auth "$PAM1" > "$TMP/restore.out"
 cmp -s "$PAM1" "$TMP/system-auth.orig" || fail "PAM restore not byte-identical"
 [ ! -e "$CONF1" ] || fail "config not removed on restore after create"
 pass "restore"
@@ -90,7 +90,7 @@ grep -Eq '^auth[[:space:]]+\[success=2 default=ignore\][[:space:]]+pam_desknock\
 head -1 "$PAM2" >/dev/null
 # desk line must precede pam_unix
 awk '/pam_desknock.so/{d=NR} /pam_unix.so/{u=NR} END{exit !(d && u && d<u)}' "$PAM2" || fail "desk line not before pam_unix"
-./build/desknock-setup --restore --backup-dir "$BK2" > /dev/null
+./build/desknock-setup --restore --backup-dir "$BK2" --conf "$CONF2" --pam-auth "$PAM2" > /dev/null
 cmp -s "$PAM2" "$TMP/common-auth.orig" || fail "debian restore failed"
 pass "debian-style skip logic + restore"
 
@@ -140,7 +140,75 @@ grep -q 'DeskKnock — 192.168.178.176:47653 (23117RA68G) \[public key available
 [ "$(grep -c '^  [0-9])' "$TMP/discover.out")" -eq 1 ] || fail "IPv6 duplicate was not filtered"
 pass "mDNS discovery CLI"
 
-# --- 8. ncurses TUI smoke test via PTY ---
+# --- 8. Unsafe backup directories are rejected ---
+PAM4="$TMP/unsafe-auth"
+CONF4="$TMP/unsafe.conf"
+cp "$PAM1" "$PAM4"
+cp "$PAM4" "$TMP/unsafe-auth.orig"
+ln -s "$TMP" "$TMP/link-backups"
+if ./build/desknock-setup --yes --skip-test --force \
+    --phone-ip 127.0.0.1 --public-key-b64 "$PUB" \
+    --conf "$CONF4" --pam-auth "$PAM4" --backup-dir "$TMP/link-backups" \
+    > "$TMP/unsafe1.out" 2>&1; then
+    fail "symlinked backup dir was accepted"
+fi
+cmp -s "$PAM4" "$TMP/unsafe-auth.orig" || fail "PAM modified despite unsafe backup dir"
+mkdir -p "$TMP/open-backups"
+chmod 0777 "$TMP/open-backups"
+if ./build/desknock-setup --yes --skip-test --force \
+    --phone-ip 127.0.0.1 --public-key-b64 "$PUB" \
+    --conf "$CONF4" --pam-auth "$PAM4" --backup-dir "$TMP/open-backups" \
+    > "$TMP/unsafe2.out" 2>&1; then
+    fail "world-writable backup dir was accepted"
+fi
+chmod 0700 "$TMP/open-backups"
+pass "unsafe backup dirs rejected"
+
+# --- 9. Crafted restore metadata cannot target arbitrary files ---
+EVILBK="$TMP/evil-backups"
+EVILPAM="$TMP/victim-pam"
+EVILCONF="$TMP/victim-conf"
+mkdir -p "$EVILBK/20260101-000000"
+printf 'EVIL PAM\n' > "$EVILBK/20260101-000000/pam.bak"
+printf 'EVIL CONF\n' > "$EVILBK/20260101-000000/config.bak"
+cat > "$EVILBK/20260101-000000/meta" <<EOF
+pam_path=$EVILPAM
+pam_existed=1
+pam_mode=04755
+pam_uid=0
+pam_gid=0
+config_path=$EVILCONF
+config_existed=1
+config_mode=0644
+config_uid=0
+config_gid=0
+EOF
+echo 20260101-000000 > "$EVILBK/LATEST"
+printf 'before-pam\n' > "$EVILPAM"
+printf 'before-conf\n' > "$EVILCONF"
+if ./build/desknock-setup --restore --backup-dir "$EVILBK" > "$TMP/evil.out" 2>&1; then
+    fail "crafted restore metadata was accepted"
+fi
+grep -q 'before-pam' "$EVILPAM" || fail "crafted restore overwrote PAM target"
+grep -q 'before-conf' "$EVILCONF" || fail "crafted restore overwrote config target"
+pass "crafted restore metadata rejected"
+
+# --- 10. Untrusted public_key_file paths are rejected ---
+PAM5="$TMP/keypath-auth"
+CONF5="$TMP/keypath.conf"
+cp "$PAM1" "$PAM5"
+cp "$TMP/pub.pem" "$TMP/key-bad.pem"
+chmod 0666 "$TMP/key-bad.pem"
+if ./build/desknock-setup --yes --skip-test --force \
+    --phone-ip 127.0.0.1 --public-key-file "$TMP/key-bad.pem" \
+    --conf "$CONF5" --pam-auth "$PAM5" --backup-dir "$TMP/keypath-backups" \
+    > "$TMP/keybad.out" 2>&1; then
+    fail "group/other-writable public key file was accepted"
+fi
+grep -q 'key file' "$TMP/keybad.out" || fail "missing key file rejection message"
+pass "untrusted key path rejected"
+
+# --- 11. ncurses TUI smoke test via PTY ---
 DK_TEST_PUB="$PUB" python3 tests/test_setup_tui.py
 
 echo "test_setup: all checks passed"

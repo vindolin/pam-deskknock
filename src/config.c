@@ -2,12 +2,15 @@
 
 #include <arpa/inet.h>
 #include <ctype.h>
+#include <fcntl.h>
 #include <stdarg.h>
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 static void set_err(char *err, size_t errlen, const char *fmt, ...)
     __attribute__((format(printf, 3, 4)));
@@ -216,6 +219,40 @@ int dk_config_set_option(dk_config_t *cfg, const char *key, const char *value,
     return 0;
 }
 
+static int open_trusted_config(const char *path, char *err, size_t errlen)
+{
+    int fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+    if (fd < 0) {
+        set_err(err, errlen, "cannot open %s: %s", path, strerror(errno));
+        return -1;
+    }
+    struct stat st;
+    if (fstat(fd, &st) != 0) {
+        set_err(err, errlen, "cannot stat %s: %s", path, strerror(errno));
+        close(fd);
+        return -1;
+    }
+    if (!S_ISREG(st.st_mode)) {
+        set_err(err, errlen, "%s is not a regular file", path);
+        close(fd);
+        return -1;
+    }
+    if (!((st.st_uid == 0) ||
+          (geteuid() != 0 && st.st_uid == geteuid()))) {
+        set_err(err, errlen,
+                "%s must be owned by root (or the invoking user when not "
+                "running as root)", path);
+        close(fd);
+        return -1;
+    }
+    if ((st.st_mode & 0022) != 0) {
+        set_err(err, errlen, "%s must not be group/other-writable", path);
+        close(fd);
+        return -1;
+    }
+    return fd;
+}
+
 int dk_config_load_file(dk_config_t *cfg, const char *path, char *err,
                         size_t errlen)
 {
@@ -223,9 +260,13 @@ int dk_config_load_file(dk_config_t *cfg, const char *path, char *err,
         set_err(err, errlen, "invalid arguments");
         return -1;
     }
-    FILE *f = fopen(path, "r");
+    int cfd = open_trusted_config(path, err, errlen);
+    if (cfd < 0)
+        return -1;
+    FILE *f = fdopen(cfd, "r");
     if (!f) {
         set_err(err, errlen, "cannot open %s: %s", path, strerror(errno));
+        close(cfd);
         return -1;
     }
 
@@ -308,8 +349,8 @@ int dk_config_validate(const dk_config_t *cfg, char *err, size_t errlen)
                 "set exactly one of public_key_file or public_key_b64");
         return -1;
     }
-    if (cfg->window_ms < 100 || cfg->window_ms > 60000) {
-        set_err(err, errlen, "window_ms must be 100..60000");
+    if (cfg->window_ms < 500 || cfg->window_ms > 5000) {
+        set_err(err, errlen, "window_ms must be 500..5000");
         return -1;
     }
     if (cfg->tolerance_ms > 1000) {

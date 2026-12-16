@@ -5,6 +5,7 @@
 #include <errno.h>
 #include <stdarg.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <openssl/bio.h>
 #include <openssl/core_names.h>
 #include <openssl/err.h>
@@ -76,9 +77,42 @@ int dk_pubkey_load_pem_file(const char *path, EVP_PKEY **out, char *err,
         return -1;
     }
     *out = NULL;
-    BIO *bio = BIO_new_file(path, "r");
+    int fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+    if (fd < 0) {
+        set_err(err, errlen, "cannot open public key file %s: %s", path,
+                strerror(errno));
+        return -1;
+    }
+    struct stat st;
+    if (fstat(fd, &st) != 0) {
+        set_err(err, errlen, "cannot stat public key file %s: %s", path,
+                strerror(errno));
+        close(fd);
+        return -1;
+    }
+    if (!S_ISREG(st.st_mode)) {
+        set_err(err, errlen, "public key file %s is not a regular file", path);
+        close(fd);
+        return -1;
+    }
+    if (!((st.st_uid == 0) ||
+          (geteuid() != 0 && st.st_uid == geteuid()))) {
+        set_err(err, errlen,
+                "public key file %s must be owned by root (or the invoking "
+                "user when not running as root)", path);
+        close(fd);
+        return -1;
+    }
+    if ((st.st_mode & 0022) != 0) {
+        set_err(err, errlen,
+                "public key file %s must not be group/other-writable", path);
+        close(fd);
+        return -1;
+    }
+    BIO *bio = BIO_new_fd(fd, BIO_CLOSE);
     if (!bio) {
-        set_openssl_err(err, errlen, "cannot open public key file");
+        set_err(err, errlen, "cannot open public key file %s", path);
+        close(fd);
         return -1;
     }
     EVP_PKEY *key = PEM_read_bio_PUBKEY(bio, NULL, NULL, NULL);
@@ -261,6 +295,59 @@ static int write_mem_bio(int fd, BIO *bio, const char *what, char *err,
     return 0;
 }
 
+/* Write PEM data via a same-directory temp file and rename.  This never
+ * follows a symlink at the destination (rename replaces the link itself) and
+ * guarantees the final file has exactly the requested mode. */
+static int write_pem_atomic(const char *path, BIO *bio, mode_t mode,
+                            const char *what, char *err, size_t errlen)
+{
+    char tmpl[PATH_MAX];
+    const char *slash = strrchr(path, '/');
+    int n;
+    if (slash) {
+        n = snprintf(tmpl, sizeof(tmpl), "%.*s/.desknock-key.tmp.XXXXXX",
+                     (int)(slash - path), path);
+    } else {
+        n = snprintf(tmpl, sizeof(tmpl), ".desknock-key.tmp.XXXXXX");
+    }
+    if (n < 0 || (size_t)n >= sizeof(tmpl)) {
+        set_err(err, errlen, "path too long: %s", path);
+        return -1;
+    }
+    int fd = mkstemp(tmpl);
+    if (fd < 0) {
+        set_err(err, errlen, "cannot create %s: %s", path, strerror(errno));
+        return -1;
+    }
+    int rc = -1;
+    if (fchmod(fd, mode) != 0) {
+        set_err(err, errlen, "fchmod %s failed: %s", path, strerror(errno));
+        goto out;
+    }
+    if (write_mem_bio(fd, bio, what, err, errlen) != 0)
+        goto out;
+    if (fsync(fd) != 0) {
+        set_err(err, errlen, "fsync %s failed: %s", path, strerror(errno));
+        goto out;
+    }
+    if (close(fd) != 0) {
+        fd = -1;
+        set_err(err, errlen, "close %s failed: %s", path, strerror(errno));
+        goto out;
+    }
+    fd = -1;
+    if (rename(tmpl, path) != 0) {
+        set_err(err, errlen, "rename %s failed: %s", path, strerror(errno));
+        goto out;
+    }
+    return 0;
+out:
+    if (fd >= 0)
+        close(fd);
+    unlink(tmpl);
+    return rc;
+}
+
 int dk_write_private_pem(EVP_PKEY *key, const char *path, char *err,
                          size_t errlen)
 {
@@ -268,31 +355,19 @@ int dk_write_private_pem(EVP_PKEY *key, const char *path, char *err,
         set_err(err, errlen, "invalid arguments");
         return -1;
     }
-    int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
-    if (fd < 0) {
-        set_err(err, errlen, "cannot create %s: %s", path, strerror(errno));
-        return -1;
-    }
-    if (fchmod(fd, 0600) != 0) {
-        set_err(err, errlen, "fchmod %s failed: %s", path, strerror(errno));
-        close(fd);
-        return -1;
-    }
     BIO *bio = BIO_new(BIO_s_mem());
     if (!bio) {
         set_openssl_err(err, errlen, "BIO_new failed");
-        close(fd);
         return -1;
     }
     int ok = PEM_write_bio_PrivateKey(bio, key, NULL, NULL, 0, NULL, NULL) == 1;
-    int rc = ok ? write_mem_bio(fd, bio, "private key", err, errlen) : -1;
-    if (!ok)
+    if (!ok) {
         set_openssl_err(err, errlen, "cannot serialize private key");
-    BIO_free(bio);
-    if (close(fd) != 0 && rc == 0) {
-        set_err(err, errlen, "close %s failed: %s", path, strerror(errno));
-        rc = -1;
+        BIO_free(bio);
+        return -1;
     }
+    int rc = write_pem_atomic(path, bio, 0600, "private key", err, errlen);
+    BIO_free(bio);
     return rc;
 }
 
@@ -303,26 +378,19 @@ int dk_write_public_pem(EVP_PKEY *key, const char *path, char *err,
         set_err(err, errlen, "invalid arguments");
         return -1;
     }
-    int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
-    if (fd < 0) {
-        set_err(err, errlen, "cannot create %s: %s", path, strerror(errno));
-        return -1;
-    }
     BIO *bio = BIO_new(BIO_s_mem());
     if (!bio) {
         set_openssl_err(err, errlen, "BIO_new failed");
-        close(fd);
         return -1;
     }
     int ok = PEM_write_bio_PUBKEY(bio, key) == 1;
-    int rc = ok ? write_mem_bio(fd, bio, "public key", err, errlen) : -1;
-    if (!ok)
+    if (!ok) {
         set_openssl_err(err, errlen, "cannot serialize public key");
-    BIO_free(bio);
-    if (close(fd) != 0 && rc == 0) {
-        set_err(err, errlen, "close %s failed: %s", path, strerror(errno));
-        rc = -1;
+        BIO_free(bio);
+        return -1;
     }
+    int rc = write_pem_atomic(path, bio, 0644, "public key", err, errlen);
+    BIO_free(bio);
     return rc;
 }
 

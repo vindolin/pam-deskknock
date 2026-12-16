@@ -239,9 +239,9 @@ rejected, and invalid values fail closed (the module falls back to password).
 | ------------------- | -------------------- | ---------------------------------------------------------------------------------------------- |
 | `phone_ip`          | (required)           | Numeric IPv4 or IPv6 address of the phone.                                                     |
 | `phone_port`        | `47653`              | UDP port the phone listens on.                                                                 |
-| `public_key_file`   | —                   | PEM public key path. Set exactly one of this or `public_key_b64`.                              |
+| `public_key_file`   | —                   | PEM public key path (regular root-owned file, no symlink, not group/other-writable). Set exactly one of this or `public_key_b64`. |
 | `public_key_b64`    | —                   | Base64 SPKI DER public key (as exported by the app).                                           |
-| `window_ms`         | `3500`               | Capture window in ms (100..60000 Linux side; Android accepts 500..5000).                       |
+| `window_ms`         | `3500`               | Capture window in ms (500..5000 on both Linux and Android).                                    |
 | `tolerance_ms`      | `15`                 | Inclusive max difference per relative tap interval.                                            |
 | `min_taps`          | `4`                  | Minimum accepted taps (4..16).                                                                 |
 | `max_taps`          | `8`                  | Maximum accepted taps (`min_taps`..16).                                                        |
@@ -362,7 +362,18 @@ also useful for a firewall/packet-path check before relying on the phone.
   Linux host IP in the app on shared networks.
 - **Private key:** generated inside Android Keystore (StrongBox where
   available), non-exportable, not user-auth-bound so locked-phone replies work.
-  Anyone with the unlocked phone and the app can answer challenges by design.
+  This is a deliberate tradeoff: anyone who gets the phone (even while it is
+  locked) can have the running service sign captured tap timing, and any
+  allowed LAN host can trigger a capture. Anyone with the unlocked phone and
+  the app can answer challenges by design. If that risk is unacceptable, do
+  not run the listener while unattended or bind the key to user authentication
+  (`setUserAuthenticationRequired(true)`) and accept that the phone must be
+  unlocked to unlock the desktop.
+- **PAM account/service scope:** the module authenticates physical co-presence
+  only; it does not call `pam_get_user` or restrict which PAM service/account
+  uses it. A successful proof authenticates whichever account the PAM stack is
+  authenticating (e.g. `sudo`, greeter, login). Enable it only in local-console
+  unlock stacks you intend to cover, not in remote services such as `sshd`.
 - **No input grabbing:** the module opens evdev devices read-only without
   `EVIOCGRAB`, so typing, lockscreen input, and other applications are
   unaffected.
@@ -370,6 +381,19 @@ also useful for a firewall/packet-path check before relying on the phone.
   2) extra ring events; Linux still requires every one of its own tap
   intervals to match selected phone events within the tolerance. Set
   `max_extra_taps = 0` for strict equal-count matching.
+- **Config/key file integrity:** the PAM module opens `/etc/pam_desknock.conf`
+  and any `public_key_file` with `O_NOFOLLOW`, requires a regular file owned by
+  root (or the invoking user when not running as root), and rejects
+  group/other-writable files. `desknock-setup` applies the same check and
+  refuses user-writable key paths when run as root; prefer `public_key_b64` or
+  a root-owned PEM file under `/etc`.
+- **Validated backups/restore:** `desknock-setup --restore` refuses backup
+  directories or files that are symlinks, not owned by root (or the invoking
+  user), or group/other-writable, and ignores untrusted paths/ownership/modes
+  from backup metadata. Root restores are limited to `/etc/pam.d/*` PAM files
+  and `/etc/pam_desknock.conf` unless the exact custom paths are passed with
+  `--pam-auth`/`--conf`; restored modes have setuid/setgid/write bits stripped
+  and root restores force root ownership.
 - **Fallback:** do not make `pam_desknock` `required` if you want password
   fallback; use the `[success=1 default=ignore]` stack line shown above.
 - **Clock sync:** not needed; only relative intervals on each device are

@@ -151,6 +151,129 @@ static int read_file(const char *path, char **out, size_t *out_len)
     return 0;
 }
 
+static int backup_owner_ok(const struct stat *st)
+{
+    if (geteuid() == 0)
+        return st->st_uid == 0;
+    return st->st_uid == geteuid();
+}
+
+/* Validate a directory we are about to trust for backups: must be a real
+ * directory (not a symlink), owned by root (or the current user when not
+ * running as root), and not group/other-writable. */
+static int verify_dir_secure(const char *path, char *err, size_t errlen)
+{
+    struct stat st;
+    if (lstat(path, &st) != 0) {
+        snprintf(err, errlen, "cannot stat %.200s: %s", path, strerror(errno));
+        return -1;
+    }
+    if (!S_ISDIR(st.st_mode)) {
+        snprintf(err, errlen, "%.200s is not a real directory", path);
+        return -1;
+    }
+    if (!backup_owner_ok(&st)) {
+        snprintf(err, errlen, "%.200s is not owned by %s", path,
+                 geteuid() == 0 ? "root" : "the current user");
+        return -1;
+    }
+    if ((st.st_mode & 0022) != 0) {
+        snprintf(err, errlen,
+                 "%.200s is group/other-writable (mode %04o)", path,
+                 (unsigned)(st.st_mode & 07777));
+        return -1;
+    }
+    return 0;
+}
+
+static int read_file_secure(const char *path, char **out, size_t *out_len,
+                            char *err, size_t errlen)
+{
+    struct stat st;
+    if (lstat(path, &st) != 0) {
+        snprintf(err, errlen, "cannot stat %.200s: %s", path, strerror(errno));
+        return -1;
+    }
+    if (!S_ISREG(st.st_mode)) {
+        snprintf(err, errlen, "%.200s is not a regular file", path);
+        return -1;
+    }
+    if (!backup_owner_ok(&st)) {
+        snprintf(err, errlen, "%.200s has an untrusted owner", path);
+        return -1;
+    }
+    if ((st.st_mode & 0022) != 0) {
+        snprintf(err, errlen, "%.200s is group/other-writable", path);
+        return -1;
+    }
+    if ((uint64_t)st.st_size > SETUP_MAX_FILE) {
+        snprintf(err, errlen, "%.200s is too large", path);
+        return -1;
+    }
+    int fd = open(path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0) {
+        snprintf(err, errlen, "cannot open %.200s: %s", path, strerror(errno));
+        return -1;
+    }
+    struct stat fst;
+    if (fstat(fd, &fst) != 0 || !S_ISREG(fst.st_mode) ||
+        !backup_owner_ok(&fst) || (fst.st_mode & 0022) != 0 ||
+        (uint64_t)fst.st_size > SETUP_MAX_FILE) {
+        close(fd);
+        snprintf(err, errlen, "%.200s changed while being opened", path);
+        return -1;
+    }
+    size_t len = (size_t)fst.st_size;
+    char *buf = malloc(len + 1);
+    if (!buf) {
+        close(fd);
+        snprintf(err, errlen, "out of memory");
+        return -1;
+    }
+    size_t off = 0;
+    while (off < len) {
+        ssize_t n = read(fd, buf + off, len - off);
+        if (n < 0) {
+            if (errno == EINTR)
+                continue;
+            snprintf(err, errlen, "read %.200s failed: %s", path,
+                     strerror(errno));
+            free(buf);
+            close(fd);
+            return -1;
+        }
+        if (n == 0)
+            break;
+        off += (size_t)n;
+    }
+    close(fd);
+    buf[off] = '\0';
+    *out = buf;
+    if (out_len)
+        *out_len = off;
+    return 0;
+}
+
+static int mkdir_verify(const char *path, mode_t mode)
+{
+    if (mkdir(path, mode) != 0) {
+        if (errno != EEXIST)
+            return -1;
+        struct stat st;
+        if (lstat(path, &st) != 0)
+            return -1;
+        if (!S_ISDIR(st.st_mode)) {
+            errno = ENOTDIR;
+            return -1;
+        }
+        if (geteuid() == 0 && st.st_uid != 0) {
+            errno = EPERM;
+            return -1;
+        }
+    }
+    return 0;
+}
+
 static int mkdir_p(const char *path, mode_t mode)
 {
     char tmp[PATH_MAX];
@@ -165,12 +288,12 @@ static int mkdir_p(const char *path, mode_t mode)
     for (char *p = tmp + 1; *p; p++) {
         if (*p == '/') {
             *p = '\0';
-            if (mkdir(tmp, mode) != 0 && errno != EEXIST)
+            if (mkdir_verify(tmp, mode) != 0)
                 return -1;
             *p = '/';
         }
     }
-    if (mkdir(tmp, mode) != 0 && errno != EEXIST)
+    if (mkdir_verify(tmp, mode) != 0)
         return -1;
     return 0;
 }
@@ -693,6 +816,25 @@ static int copy_file_bytes(const char *src, const char *dst, char *err,
     return rc;
 }
 
+static void backup_path_abs(const char *in, char *out, size_t cap)
+{
+    char rp[PATH_MAX];
+    if (realpath(in, rp) != NULL) {
+        snprintf(out, cap, "%s", rp);
+        return;
+    }
+    if (in[0] == '/') {
+        snprintf(out, cap, "%s", in);
+        return;
+    }
+    char cwd[PATH_MAX];
+    if (getcwd(cwd, sizeof(cwd)) != NULL) {
+        snprintf(out, cap, "%s/%s", cwd, in);
+        return;
+    }
+    snprintf(out, cap, "%s", in);
+}
+
 static int create_backup(const char *backup_root, const char *pam_path,
                          const char *config_path, backup_info_t *info,
                          char *err, size_t errlen)
@@ -703,6 +845,8 @@ static int create_backup(const char *backup_root, const char *pam_path,
                  strerror(errno));
         return -1;
     }
+    if (verify_dir_secure(backup_root, err, errlen) != 0)
+        return -1;
     time_t now = time(NULL);
     struct tm tmv;
     localtime_r(&now, &tmv);
@@ -726,9 +870,11 @@ static int create_backup(const char *backup_root, const char *pam_path,
             return -1;
         }
     }
+    if (verify_dir_secure(dir, err, errlen) != 0)
+        return -1;
     snprintf(info->dir, sizeof(info->dir), "%s", dir);
 
-    snprintf(info->pam_path, sizeof(info->pam_path), "%s", pam_path);
+    backup_path_abs(pam_path, info->pam_path, sizeof(info->pam_path));
     struct stat st;
     if (stat(pam_path, &st) == 0) {
         info->pam_existed = 1;
@@ -740,7 +886,7 @@ static int create_backup(const char *backup_root, const char *pam_path,
         if (copy_file_bytes(pam_path, dst, err, errlen) != 0)
             return -1;
     }
-    snprintf(info->config_path, sizeof(info->config_path), "%s", config_path);
+    backup_path_abs(config_path, info->config_path, sizeof(info->config_path));
     if (stat(config_path, &st) == 0) {
         info->config_existed = 1;
         info->config_mode = st.st_mode & 07777;
@@ -775,38 +921,138 @@ static int create_backup(const char *backup_root, const char *pam_path,
     snprintf(latest_path, sizeof(latest_path), "%s/LATEST", backup_root);
     char latest_val[PATH_MAX];
     int n = snprintf(latest_val, sizeof(latest_val), "%s\n", base);
-    if (write_atomic(latest_path, latest_val, (size_t)n, 0644, geteuid(),
+    if (write_atomic(latest_path, latest_val, (size_t)n, 0600, geteuid(),
                      getegid(), err, errlen) != 0)
         return -1;
     return 0;
 }
 
-static int restore_backup_dir(const char *backup_root, char *err,
-                              size_t errlen)
+static int path_is_canonical_abs(const char *p)
 {
+    if (!p || p[0] != '/' || p[1] == '\0')
+        return 0;
+    size_t len = strlen(p);
+    if (p[len - 1] == '/')
+        return 0;
+    for (const char *q = p; *q; q++) {
+        if ((unsigned char)*q < 0x20)
+            return 0;
+    }
+    if (strstr(p, "//"))
+        return 0;
+    const char *comp = p + 1;
+    while (*comp) {
+        const char *slash = strchr(comp, '/');
+        size_t clen = slash ? (size_t)(slash - comp) : strlen(comp);
+        if (clen == 1 && comp[0] == '.')
+            return 0;
+        if (clen == 2 && comp[0] == '.' && comp[1] == '.')
+            return 0;
+        if (!slash)
+            break;
+        comp = slash + 1;
+    }
+    return 1;
+}
+
+static int path_matches_arg(const char *meta_path, const char *arg)
+{
+    if (!arg || !*arg)
+        return 0;
+    if (strcmp(meta_path, arg) == 0)
+        return 1;
+    char resolved[PATH_MAX];
+    if (realpath(arg, resolved) != NULL && strcmp(meta_path, resolved) == 0)
+        return 1;
+    return 0;
+}
+
+static int is_standard_pam_path(const char *p)
+{
+    const char *prefix = "/etc/pam.d/";
+    size_t plen = strlen(prefix);
+    if (strncmp(p, prefix, plen) != 0)
+        return 0;
+    const char *rest = p + plen;
+    return *rest && strchr(rest, '/') == NULL;
+}
+
+static mode_t sanitize_restore_mode(mode_t mode)
+{
+    /* Strip setuid/setgid/sticky/exec/other-write bits from backup metadata. */
+    mode_t m = (mode & 0777) & 0644;
+    return m ? m : 0644;
+}
+
+static int verify_restore_target(const char *path, char *err, size_t errlen)
+{
+    struct stat st;
+    if (lstat(path, &st) == 0) {
+        if (!S_ISREG(st.st_mode)) {
+            snprintf(err, errlen, "restore target %.200s is not a regular file",
+                     path);
+            return -1;
+        }
+        if (!backup_owner_ok(&st)) {
+            snprintf(err, errlen, "restore target %.200s has an untrusted owner",
+                     path);
+            return -1;
+        }
+        if ((st.st_mode & 0022) != 0) {
+            snprintf(err, errlen,
+                     "restore target %.200s is group/other-writable", path);
+            return -1;
+        }
+    } else if (errno != ENOENT) {
+        snprintf(err, errlen, "cannot stat restore target %.200s: %s", path,
+                 strerror(errno));
+        return -1;
+    }
+    const char *slash = strrchr(path, '/');
+    if (!slash || slash == path) {
+        snprintf(err, errlen, "invalid restore target %.200s", path);
+        return -1;
+    }
+    char parent[PATH_MAX];
+    size_t plen = (size_t)(slash - path);
+    if (plen >= sizeof(parent)) {
+        snprintf(err, errlen, "restore target path too long");
+        return -1;
+    }
+    memcpy(parent, path, plen);
+    parent[plen] = '\0';
+    return verify_dir_secure(parent, err, errlen);
+}
+
+static int restore_backup_dir(const char *backup_root, const char *conf_opt,
+                              const char *pam_opt, char *err, size_t errlen)
+{
+    if (verify_dir_secure(backup_root, err, errlen) != 0)
+        return -1;
     char latest_path[PATH_MAX];
     snprintf(latest_path, sizeof(latest_path), "%s/LATEST", backup_root);
     char *latest = NULL;
     size_t llen = 0;
-    if (read_file(latest_path, &latest, &llen) != 0) {
-        snprintf(err, errlen, "no backup found in %s: %s", backup_root,
-                 strerror(errno));
+    if (read_file_secure(latest_path, &latest, &llen, err, errlen) != 0)
         return -1;
-    }
     char *name = trim(latest);
-    if (!*name || strchr(name, '/') != NULL || strcmp(name, "..") == 0) {
+    if (!*name || strchr(name, '/') != NULL || strcmp(name, ".") == 0 ||
+        strcmp(name, "..") == 0) {
         snprintf(err, errlen, "invalid backup pointer");
         free(latest);
         return -1;
     }
     char dir[PATH_MAX];
     snprintf(dir, sizeof(dir), "%s/%s", backup_root, name);
+    if (verify_dir_secure(dir, err, errlen) != 0) {
+        free(latest);
+        return -1;
+    }
     char meta_path[PATH_MAX + 16];
     snprintf(meta_path, sizeof(meta_path), "%s/meta", dir);
     char *meta = NULL;
     size_t mlen = 0;
-    if (read_file(meta_path, &meta, &mlen) != 0) {
-        snprintf(err, errlen, "cannot read %.200s: %s", meta_path, strerror(errno));
+    if (read_file_secure(meta_path, &meta, &mlen, err, errlen) != 0) {
         free(latest);
         return -1;
     }
@@ -847,6 +1093,53 @@ static int restore_backup_dir(const char *backup_root, char *err,
     }
     free(meta);
 
+    /* Never trust paths, ownership or modes from backup metadata.  PAM has
+     * to target a standard /etc/pam.d file (or an explicitly supplied
+     * --pam-auth path), config has to be /etc/pam_desknock.conf (or an
+     * explicitly supplied --conf path), and both must be canonical absolute
+     * paths. */
+    if (!path_is_canonical_abs(info.pam_path) ||
+        !path_is_canonical_abs(info.config_path)) {
+        snprintf(err, errlen, "invalid restore paths in backup metadata");
+        free(latest);
+        return -1;
+    }
+    if (!is_standard_pam_path(info.pam_path) &&
+        !path_matches_arg(info.pam_path, pam_opt)) {
+        snprintf(err, errlen,
+                 "backup PAM path %.200s is not an allowed restore target",
+                 info.pam_path);
+        free(latest);
+        return -1;
+    }
+    if (strcmp(info.config_path, DK_DEFAULT_CONF) != 0 &&
+        !path_matches_arg(info.config_path, conf_opt)) {
+        snprintf(err, errlen,
+                 "backup config path %.200s is not an allowed restore target",
+                 info.config_path);
+        free(latest);
+        return -1;
+    }
+    if (geteuid() == 0) {
+        info.pam_uid = 0;
+        info.pam_gid = 0;
+        info.config_uid = 0;
+        info.config_gid = 0;
+    } else {
+        info.pam_uid = geteuid();
+        info.pam_gid = getegid();
+        info.config_uid = geteuid();
+        info.config_gid = getegid();
+    }
+    info.pam_mode = sanitize_restore_mode(info.pam_mode);
+    info.config_mode = sanitize_restore_mode(info.config_mode);
+    if ((info.pam_existed &&
+         verify_restore_target(info.pam_path, err, errlen) != 0) ||
+        verify_restore_target(info.config_path, err, errlen) != 0) {
+        free(latest);
+        return -1;
+    }
+
     int rc = 0;
     /* restore config first then PAM */
     if (info.config_path[0]) {
@@ -855,7 +1148,7 @@ static int restore_backup_dir(const char *backup_root, char *err,
             snprintf(src, sizeof(src), "%s/config.bak", dir);
             char *data = NULL;
             size_t len = 0;
-            if (read_file(src, &data, &len) != 0 ||
+            if (read_file_secure(src, &data, &len, err, errlen) != 0 ||
                 write_atomic(info.config_path, data, len, info.config_mode,
                              info.config_uid, info.config_gid, err,
                              errlen) != 0) {
@@ -882,7 +1175,7 @@ static int restore_backup_dir(const char *backup_root, char *err,
         snprintf(src, sizeof(src), "%s/pam.bak", dir);
         char *data = NULL;
         size_t len = 0;
-        if (read_file(src, &data, &len) != 0 ||
+        if (read_file_secure(src, &data, &len, err, errlen) != 0 ||
             write_atomic(info.pam_path, data, len, info.pam_mode,
                          info.pam_uid, info.pam_gid, err, errlen) != 0) {
             if (!err[0])
@@ -900,8 +1193,42 @@ static int restore_backup_dir(const char *backup_root, char *err,
 /* ------------------------------------------------------------------ */
 /* config write / validation                                          */
 
+static int key_file_trusted(const char *path, char *err, size_t errlen)
+{
+    struct stat st;
+    if (lstat(path, &st) != 0) {
+        snprintf(err, errlen, "cannot stat key file %.200s: %s", path,
+                 strerror(errno));
+        return -1;
+    }
+    if (!S_ISREG(st.st_mode)) {
+        snprintf(err, errlen,
+                 "key file %.200s must be a regular file (not a symlink)", path);
+        return -1;
+    }
+    if (!backup_owner_ok(&st)) {
+        snprintf(err, errlen, "key file %.200s must be owned by %s", path,
+                 geteuid() == 0 ? "root" : "the current user");
+        return -1;
+    }
+    if ((st.st_mode & 0022) != 0) {
+        snprintf(err, errlen,
+                 "key file %.200s must not be group/other-writable", path);
+        return -1;
+    }
+    return 0;
+}
+
 static int validate_pubkey(const dk_config_t *cfg, char *err, size_t errlen)
 {
+    if (cfg->public_key_file[0]) {
+        char kerr[256] = { 0 };
+        if (key_file_trusted(cfg->public_key_file, kerr, sizeof(kerr)) != 0) {
+            if (err && errlen)
+                snprintf(err, errlen, "%s", kerr);
+            return -1;
+        }
+    }
     EVP_PKEY *key = NULL;
     if (dk_pubkey_load(cfg, &key, err, errlen) != 0)
         return -1;
@@ -2737,7 +3064,8 @@ int main(int argc, char **argv)
         return do_discover();
     if (mode_restore) {
         char err[512] = { 0 };
-        if (restore_backup_dir(backup_root, err, sizeof(err)) != 0) {
+        if (restore_backup_dir(backup_root, conf_path, pam_opt, err,
+                               sizeof(err)) != 0) {
             fprintf(stderr, "Restore failed: %s\n", err);
             return 1;
         }
@@ -3143,7 +3471,8 @@ int main(int argc, char **argv)
         ui_error_msg("Failed to write config: %s", err);
         ui_shutdown();
         char rerr[256] = { 0 };
-        restore_backup_dir(backup_root, rerr, sizeof(rerr));
+        restore_backup_dir(backup_root, conf_path, pam_opt, rerr,
+                           sizeof(rerr));
         sb_free(&conf_text);
         pam_plan_free(&plan);
         return 1;
@@ -3167,7 +3496,8 @@ int main(int argc, char **argv)
             ui_error_msg("Failed to write PAM file: %s", err);
             ui_shutdown();
             char rerr[256] = { 0 };
-            if (restore_backup_dir(backup_root, rerr, sizeof(rerr)) == 0)
+            if (restore_backup_dir(backup_root, conf_path, pam_opt, rerr,
+                                   sizeof(rerr)) == 0)
                 fprintf(stderr, "Rolled back from backup.\n");
             else
                 fprintf(stderr, "Rollback failed: %s\n", rerr);
@@ -3190,9 +3520,10 @@ int main(int argc, char **argv)
                wrote_pam ? plan.target_path : "(no change needed)");
     sb_appendf(&done, "Backup: %s\n\n", binfo.dir);
     sb_appendf(&done,
-               "Rollback: sudo desknock-setup --restore --backup-dir %s\n"
+               "Rollback: sudo desknock-setup --restore --backup-dir %s "
+               "--conf %s --pam-auth %s\n"
                "Test: run 'sudo -k -v' and tap the key, or lock the screen.\n",
-               backup_root);
+               backup_root, binfo.config_path, plan.target_path);
     if (g_ui.active) {
         ui_show_info("Setup complete", done.data ? done.data : "",
                      "Enter: exit", 0);

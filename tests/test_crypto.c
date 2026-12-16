@@ -97,6 +97,50 @@ int main(void)
     unlink(priv_path);
     unlink(pub_path);
 
+    /* Untrusted public key files (writable or symlinked) are rejected. */
+    char pub2[] = "/tmp/desknock_pub2_XXXXXX";
+    fd = mkstemp(pub2);
+    CHECK(fd >= 0);
+    if (fd >= 0)
+        close(fd);
+    CHECK(dk_write_public_pem(k1, pub2, err, sizeof(err)) == 0);
+    CHECK(chmod(pub2, 0666) == 0);
+    CHECK(dk_pubkey_load_pem_file(pub2, &pemkey, err, sizeof(err)) != 0);
+    CHECK(chmod(pub2, 0644) == 0);
+    char pub_link[] = "/tmp/desknock_pub_link_XXXXXX";
+    fd = mkstemp(pub_link);
+    CHECK(fd >= 0);
+    if (fd >= 0)
+        close(fd);
+    unlink(pub_link);
+    CHECK(symlink(pub2, pub_link) == 0);
+    CHECK(dk_pubkey_load_pem_file(pub_link, &pemkey, err, sizeof(err)) != 0);
+    unlink(pub_link);
+    unlink(pub2);
+
+    /* Writing over a symlink must replace the link, not follow it. */
+    char target_path[] = "/tmp/desknock_target_XXXXXX";
+    int tfd = mkstemp(target_path);
+    CHECK(tfd >= 0);
+    if (tfd >= 0)
+        close(tfd);
+    char link_path[] = "/tmp/desknock_link_XXXXXX";
+    int lfd = mkstemp(link_path);
+    CHECK(lfd >= 0);
+    if (lfd >= 0)
+        close(lfd);
+    unlink(link_path);
+    CHECK(symlink(target_path, link_path) == 0);
+    CHECK(dk_write_public_pem(k1, link_path, err, sizeof(err)) == 0);
+    struct stat lst;
+    CHECK(lstat(link_path, &lst) == 0);
+    CHECK(S_ISREG(lst.st_mode) && !S_ISLNK(lst.st_mode));
+    struct stat tst;
+    CHECK(stat(target_path, &tst) == 0);
+    CHECK_UINT_EQ(tst.st_size, 0);
+    unlink(target_path);
+    unlink(link_path);
+
     /* Non-P-256 keys must be rejected on every load path. */
     EVP_PKEY *p384 = make_p384();
     CHECK(p384 != NULL);

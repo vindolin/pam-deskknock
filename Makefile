@@ -5,6 +5,8 @@ OPT ?= -O2 -g
 CFLAGS ?= $(OPT)
 WARNINGS := -Wall -Wextra -Wpedantic -Wshadow -Wformat=2 -Wstrict-prototypes \
             -Wmissing-prototypes -Wpointer-arith
+HARDENING := -fstack-protector-strong -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=2
+LDFLAGS_HARDENING := -Wl,-z,relro -Wl,-z,now -Wl,-z,noexecstack
 CPPFLAGS += -Iinclude -D_GNU_SOURCE $(shell $(PKG_CONFIG) --cflags openssl 2>/dev/null)
 CRYPTO_LIBS := $(shell $(PKG_CONFIG) --libs openssl 2>/dev/null || echo -lcrypto)
 NCURSES_CFLAGS := $(shell $(PKG_CONFIG) --cflags ncursesw 2>/dev/null)
@@ -34,31 +36,31 @@ $(BUILD):
 	mkdir -p $(BUILD)
 
 $(BUILD)/%.o: src/%.c | $(BUILD)
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) -fPIC -fvisibility=hidden -MMD -MP -c $< -o $@
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) $(HARDENING) -fPIC -fvisibility=hidden -MMD -MP -c $< -o $@
 
 $(PAM_OBJ): src/pam_desknock.c | $(BUILD)
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) -fPIC -fvisibility=hidden -MMD -MP -c $< -o $@
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) $(HARDENING) -fPIC -fvisibility=hidden -MMD -MP -c $< -o $@
 
 $(BUILD)/libdesknock.a: $(LIB_OBJS)
 	$(AR) rcs $@ $^
 
 $(BUILD)/pam_desknock.so: $(PAM_OBJ) $(BUILD)/libdesknock.a
-	$(CC) -shared -Wl,-z,relro -Wl,-z,now -o $@ $(PAM_OBJ) $(BUILD)/libdesknock.a $(CRYPTO_LIBS) -lpam
+	$(CC) -shared $(LDFLAGS_HARDENING) -o $@ $(PAM_OBJ) $(BUILD)/libdesknock.a $(CRYPTO_LIBS) -lpam
 
 $(BUILD)/desknock-keygen: tools/desknock_keygen.c $(BUILD)/libdesknock.a | $(BUILD)
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) -o $@ $< $(BUILD)/libdesknock.a $(CRYPTO_LIBS)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) $(HARDENING) -fPIE -pie $(LDFLAGS_HARDENING) -o $@ $< $(BUILD)/libdesknock.a $(CRYPTO_LIBS)
 
 $(BUILD)/desknock-sim-phone: tools/desknock_sim_phone.c $(BUILD)/libdesknock.a | $(BUILD)
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) -o $@ $< $(BUILD)/libdesknock.a $(CRYPTO_LIBS)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) $(HARDENING) -fPIE -pie $(LDFLAGS_HARDENING) -o $@ $< $(BUILD)/libdesknock.a $(CRYPTO_LIBS)
 
 $(BUILD)/desknock-auth: tools/desknock_auth.c $(BUILD)/libdesknock.a | $(BUILD)
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) -o $@ $< $(BUILD)/libdesknock.a $(CRYPTO_LIBS)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) $(HARDENING) -fPIE -pie $(LDFLAGS_HARDENING) -o $@ $< $(BUILD)/libdesknock.a $(CRYPTO_LIBS)
 
 $(BUILD)/desknock-setup: tools/desknock_setup.c $(BUILD)/libdesknock.a | $(BUILD)
-	$(CC) $(CPPFLAGS) $(NCURSES_CFLAGS) $(CFLAGS) $(WARNINGS) -o $@ $< $(BUILD)/libdesknock.a $(CRYPTO_LIBS) $(NCURSES_LIBS) -lpthread
+	$(CC) $(CPPFLAGS) $(NCURSES_CFLAGS) $(CFLAGS) $(WARNINGS) $(HARDENING) -fPIE -pie $(LDFLAGS_HARDENING) -o $@ $< $(BUILD)/libdesknock.a $(CRYPTO_LIBS) $(NCURSES_LIBS) -lpthread
 
 $(BUILD)/test_%: tests/test_%.c $(BUILD)/libdesknock.a tests/test_util.h | $(BUILD)
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) -o $@ $< $(BUILD)/libdesknock.a $(CRYPTO_LIBS) -lpthread -ldl
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) $(HARDENING) -fPIE -pie $(LDFLAGS_HARDENING) -o $@ $< $(BUILD)/libdesknock.a $(CRYPTO_LIBS) -lpthread -ldl
 
 test: $(TEST_BINS) $(TOOLS)
 	@set -e; for t in $(TEST_BINS); do echo "== $$t"; $$t; done

@@ -61,6 +61,7 @@ typedef struct {
 static EVP_PKEY *g_key;
 static EVP_PKEY *g_alt_key;
 static char g_pub_b64[2048];
+static uint32_t g_max_taps = 8;
 
 static void silent_log(int level, const char *msg)
 {
@@ -232,7 +233,7 @@ static dk_session_result_t run_case(const uint32_t *ld, size_t ln,
     h.cfg.response_grace_ms = grace_ms;
     h.cfg.tolerance_ms = tolerance_ms;
     h.cfg.min_taps = 4;
-    h.cfg.max_taps = 8;
+    h.cfg.max_taps = g_max_taps;
     h.cfg.retries = retries;
     h.cfg.retransmit_ms = retransmit_ms;
     h.cfg.debug = 0;
@@ -381,6 +382,26 @@ static void test_extra_phone_taps(void)
     CHECK(r.status == DK_OK);
 }
 
+static void test_capture_overflow(void)
+{
+    uint32_t linux_taps[17];
+    for (int i = 0; i < 17; i++)
+        linux_taps[i] = (uint32_t)i * 50;
+    uint32_t phone_taps[16];
+    memcpy(phone_taps, linux_taps, sizeof(phone_taps));
+
+    /* 17 Linux taps overflow the 16-tap capture buffer.  Even with
+     * max_taps = 16 the attempt must fail instead of matching the truncated
+     * first 16 taps. */
+    g_max_taps = 16;
+    dk_session_result_t r = run_case(linux_taps, 17, phone_taps, 16,
+                                     MODE_RESPOND, 200, 400, 15, 0, 25, NULL,
+                                     NULL, NULL);
+    g_max_taps = 8;
+    CHECK_UINT_EQ(r.linux_count, 16);
+    CHECK(r.status == DK_FAIL_TAP_COUNT);
+}
+
 static void test_crypto_failures(void)
 {
     dk_session_result_t r = run_case(L4, 4, L4, 4, MODE_BAD_SIG, 200, 400, 15,
@@ -479,6 +500,7 @@ int main(void)
     test_success();
     test_mismatches();
     test_extra_phone_taps();
+    test_capture_overflow();
     test_crypto_failures();
     test_timeout_and_errors();
 

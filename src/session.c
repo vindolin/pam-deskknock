@@ -406,9 +406,11 @@ int dk_session_run_ex(const dk_config_t *cfg, dk_capture_t *cap,
             res->status = DK_FAIL_TOO_FEW_TAPS;
             set_detail(res, "too few taps: %zu (need %u)", res->linux_count,
                        cfg->min_taps);
-        } else if (res->linux_count > cfg->max_taps) {
+        } else if (res->linux_count > cfg->max_taps ||
+                   dk_capture_overflowed(cap)) {
             res->status = DK_FAIL_TAP_COUNT;
-            set_detail(res, "too many taps: %zu (max %u)", res->linux_count,
+            set_detail(res, "too many taps: %zu%s (max %u)", res->linux_count,
+                       dk_capture_overflowed(cap) ? "+ overflow" : "",
                        cfg->max_taps);
         } else if (resp.tap_count < res->linux_count) {
             res->status = DK_FAIL_TAP_COUNT;
