@@ -228,7 +228,7 @@ class MainActivity : Activity() {
             text = "Pair with Linux"
             setPixelFontSize(9f)
             typeface = pixelFont
-            stylePixelButton(R.drawable.btn_pixel_green)
+            stylePixelButton(R.drawable.btn_pixel_orange)
             setOnClickListener {
                 startActivityForResult(
                     Intent(this@MainActivity, QrScanActivity::class.java),
@@ -239,9 +239,12 @@ class MainActivity : Activity() {
         root.addView(
             pairButton,
             LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT,
-            ).apply { setMargins(dp(4), dp(10), dp(4), dp(4)) },
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+                setMargins(0, dp(10), 0, dp(4))
+            },
         )
 
         root.addView(TextView(this).apply {
