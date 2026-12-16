@@ -96,12 +96,11 @@ class MainActivity : Activity() {
             LinearLayout.LayoutParams.WRAP_CONTENT,
         ))
         root.addView(TextView(this).apply {
-            text = "Unlock your Linux desktop by tapping a key on your keyboard while a phone senses the vibration."
+            text = "Unlock Linux by tapping a key on your keyboard while your phone on the desk senses the vibration and confirms the timing."
             setPixelFontSize(9f)
             typeface = pixelFont
             setPadding(0, dp(4), 0, dp(16))
         })
-
         statusView = TextView(this).apply {
             setPixelFontSize(12f)
             typeface = pixelFontBold
