@@ -24,6 +24,7 @@ import android.view.MotionEvent
 import android.util.TypedValue
 import android.view.WindowInsets
 import android.widget.Button
+import android.widget.EditText
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -37,6 +38,7 @@ class MainActivity : Activity() {
     private lateinit var statusView: TextView
     private lateinit var infoView: TextView
     private lateinit var keyView: TextView
+    private lateinit var fingerprintView: TextView
     private lateinit var startButton: Button
     private lateinit var stopButton: Button
     private var keyInfo: DeskKnockCrypto.PublicKeyInfo? = null
@@ -175,9 +177,17 @@ class MainActivity : Activity() {
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT,
             ).apply {
-                bottomMargin = dp(12)
+                bottomMargin = dp(8)
             },
         )
+        fingerprintView = TextView(this).apply {
+            typeface = pixelFont
+            setPixelFontSize(9f)
+            setTextIsSelectable(true)
+            setPadding(0, 0, 0, dp(12))
+            text = "Key fingerprint: ..."
+        }
+        root.addView(fingerprintView)
 
         val keyButtons = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -216,6 +226,44 @@ class MainActivity : Activity() {
             typeface = pixelFont
             setPadding(0, dp(12), 0, 0)
         })
+
+        val prefs = getSharedPreferences(ChallengeServer.PREFS_NAME, Context.MODE_PRIVATE)
+        root.addView(TextView(this).apply {
+            text = "Allowed Linux host IP (optional; empty = any LAN host):"
+            setPixelFontSize(9f)
+            typeface = pixelFontBold
+            setPadding(0, dp(16), 0, dp(4))
+        })
+        val allowRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val allowEdit = EditText(this).apply {
+            setText(prefs.getString(ChallengeServer.KEY_ALLOWED_LINUX_IP, ""))
+            hint = "e.g. 192.168.1.20"
+            setSingleLine(true)
+            setPixelFontSize(9f)
+            typeface = pixelFont
+            setTextColor(Color.BLACK)
+        }
+        val saveAllowButton = Button(this).apply {
+            text = "Save IP"
+            setPixelFontSize(9f)
+            typeface = pixelFont
+            stylePixelButton(R.drawable.btn_pixel_blue)
+            setOnClickListener {
+                val v = allowEdit.text.toString().trim()
+                if (v.isNotEmpty() && !isIpLiteral(v)) {
+                    toast("Enter a numeric IPv4 or IPv6 address")
+                    return@setOnClickListener
+                }
+                prefs.edit().putString(ChallengeServer.KEY_ALLOWED_LINUX_IP, v).apply()
+                toast(if (v.isEmpty()) "Allowed any LAN host" else "Allowed only $v")
+            }
+        }
+        allowRow.addView(allowEdit, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        allowRow.addView(saveAllowButton, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+        ))
+        root.addView(allowRow)
 
         setContentView(ScrollView(this).apply { addView(root) })
         root.requestApplyInsets()
@@ -294,6 +342,7 @@ class MainActivity : Activity() {
     private fun showKey(info: DeskKnockCrypto.PublicKeyInfo) {
         keyInfo = info
         keyView.text = info.spkiBase64
+        fingerprintView.text = "Key fingerprint (compare with desknock-setup):\n${info.fingerprint}"
     }
 
     private fun confirmRegenerate() {
@@ -335,6 +384,7 @@ class MainActivity : Activity() {
             append("phone_ip = ").append(ip).append('\n')
             append("phone_port = ").append(Protocol.DEFAULT_PORT).append('\n')
             append("public_key_b64 = ").append(info.spkiBase64).append('\n')
+            append("# key fingerprint: ").append(info.fingerprint).append('\n')
         }
         copyToClipboard("DeskKnock config", snippet)
     }
@@ -459,6 +509,22 @@ class MainActivity : Activity() {
         // the inactive/disabled control stays pushed down (sunken).
         startButton.translationY = if (running) pressDropPx() else 0f
         stopButton.translationY = if (!running) pressDropPx() else 0f
+    }
+
+    private fun isIpLiteral(s: String): Boolean {
+        val noZone = s.substringBefore('%')
+        if (noZone.contains(':')) {
+            return noZone.all { c ->
+                c.isDigit() || c.lowercaseChar() in 'a'..'f' || c == ':' || c == '.'
+            } && noZone.any { it == ':' }
+        }
+        val parts = noZone.split('.')
+        if (parts.size != 4) return false
+        return parts.all { part ->
+            part.isNotEmpty() && part.length <= 3 &&
+                part.all { it.isDigit() } &&
+                (part.toIntOrNull() ?: 256) in 0..255
+        }
     }
 
     private fun dp(value: Int): Int =

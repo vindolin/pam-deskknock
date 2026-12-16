@@ -36,8 +36,9 @@ typedef struct {
 } dk_session_result_t;
 
 const char *dk_status_str(dk_status_t status);
-/* 1 if the failure should be reported as PAM_AUTH_ERR (proof failed),
- * 0 if it should be PAM_IGNORE (module unavailable / timeout). */
+/* 1 if the failure should be reported as PAM_AUTH_ERR (a validly signed
+ * response failed tap verification), 0 if it should be PAM_IGNORE (module
+ * unavailable, timeout, or unauthenticated/forged network packets). */
 int dk_status_is_proof_failure(dk_status_t status);
 
 /* Run one full challenge/capture/verify exchange using cfg and the fds in cap.

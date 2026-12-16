@@ -27,6 +27,7 @@ enum phone_mode {
     MODE_MALFORMED,
     MODE_ERROR_TOO_FEW,
     MODE_BAD_SIG,
+    MODE_ERROR_THEN_RESPOND,
     MODE_WRONG_NONCE,
     MODE_WRONG_KEY,
     MODE_RETRY_ONCE,
@@ -140,15 +141,18 @@ static void *phone_main(void *arg)
             p->responded = 1;
             break;
         }
-        if (p->mode == MODE_ERROR_TOO_FEW) {
+        if (p->mode == MODE_ERROR_TOO_FEW ||
+            p->mode == MODE_ERROR_THEN_RESPOND) {
             char out[256];
             size_t olen = 0;
             if (dk_error_encode(ch.nonce, "too_few_taps", out, sizeof(out),
                                 &olen) == 0)
                 sendto(p->sock, out, olen, 0, (struct sockaddr *)&peer,
                        peer_len);
-            p->responded = 1;
-            break;
+            if (p->mode == MODE_ERROR_TOO_FEW) {
+                p->responded = 1;
+                break;
+            }
         }
 
         dk_response_t r;
@@ -420,10 +424,37 @@ static void test_timeout_and_errors(void)
     CHECK(r.status == DK_FAIL_MALFORMED);
     CHECK(responded == 1);
 
-    r = run_case(L4, 4, L4, 4, MODE_ERROR_TOO_FEW, 200, 400, 15, 0, 25,
+    /* Unsigned remote error packets must not be classified as a proof
+     * failure (they are injectable by a LAN attacker). */
+    r = run_case(L4, 4, L4, 4, MODE_ERROR_TOO_FEW, 80, 100, 15, 0, 25,
                  &elapsed, NULL, &responded);
-    CHECK(r.status == DK_FAIL_TOO_FEW_TAPS);
+    CHECK(r.status == DK_FAIL_REMOTE);
     CHECK(responded == 1);
+    CHECK(dk_status_is_proof_failure(r.status) == 0);
+    CHECK(elapsed >= 150); /* waits until the deadline instead of aborting */
+
+    /* A spoofed error must not preempt the real signed response. */
+    r = run_case(L4, 4, L4, 4, MODE_ERROR_THEN_RESPOND, 80, 400, 15, 0, 25,
+                 &elapsed, NULL, &responded);
+    CHECK(r.status == DK_OK);
+    CHECK(responded == 1);
+
+    /* Forged/malformed packets are ignored, not proof failures. */
+    r = run_case(L4, 4, L4, 4, MODE_BAD_SIG, 80, 100, 15, 0, 25, &elapsed,
+                 NULL, &responded);
+    CHECK(r.status == DK_FAIL_SIGNATURE);
+    CHECK(dk_status_is_proof_failure(r.status) == 0);
+    CHECK(elapsed >= 150);
+    r = run_case(L4, 4, L4, 4, MODE_MALFORMED, 80, 100, 15, 0, 25, &elapsed,
+                 NULL, &responded);
+    CHECK(r.status == DK_FAIL_MALFORMED);
+    CHECK(dk_status_is_proof_failure(r.status) == 0);
+    CHECK(elapsed >= 150);
+
+    /* Authenticated tap mismatches remain proof failures. */
+    CHECK(dk_status_is_proof_failure(DK_FAIL_TOO_FEW_TAPS) == 1);
+    CHECK(dk_status_is_proof_failure(DK_FAIL_TAP_COUNT) == 1);
+    CHECK(dk_status_is_proof_failure(DK_FAIL_TAP_MISMATCH) == 1);
 
     r = run_case(L4, 4, L4, 4, MODE_RETRY_ONCE, 180, 400, 15, 2, 40, &elapsed,
                  &seen, &responded);

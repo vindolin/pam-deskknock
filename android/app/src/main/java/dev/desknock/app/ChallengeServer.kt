@@ -15,6 +15,7 @@ import java.net.DatagramSocket
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.SocketException
+import java.util.ArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -54,6 +55,14 @@ class ChallengeServer(
     private var cachedPacket: ByteArray? = null
     private var cachedAtMs = 0L
     private val cacheTtlMs = 10_000L
+
+    // Abuse limits for the unauthenticated UDP listener: bound how often a
+    // LAN peer can trigger captures (each capture occupies the sensor and
+    // blocks legitimate challenges until its window ends).
+    private val rateLock = Any()
+    private val captureTimesBySource = HashMap<String, ArrayList<Long>>()
+    private val captureTimesGlobal = ArrayList<Long>()
+    private var lastCaptureFinishedMs = 0L
 
     fun start() {
         if (!running.compareAndSet(false, true)) return
@@ -148,12 +157,55 @@ class ChallengeServer(
         }
     }
 
+    private fun allowedLinuxIp(): String =
+        appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_ALLOWED_LINUX_IP, "")
+            ?.trim()
+            .orEmpty()
+
+    private fun sourceAllowed(address: InetAddress): Boolean {
+        val allowed = allowedLinuxIp()
+        if (allowed.isEmpty()) return true
+        val host = address.hostAddress ?: return false
+        return host.equals(allowed, ignoreCase = true)
+    }
+
+    /** Reserve a capture slot; returns false when rate-limited. */
+    private fun reserveCapture(address: InetAddress): Boolean {
+        val now = SystemClock.elapsedRealtime()
+        val src = address.hostAddress ?: return false
+        synchronized(rateLock) {
+            captureTimesGlobal.removeAll { now - it > CAPTURE_BUDGET_WINDOW_MS }
+            val perSource = captureTimesBySource[src]
+            if (perSource != null) {
+                perSource.removeAll { now - it > CAPTURE_BUDGET_WINDOW_MS }
+                if (perSource.isEmpty()) captureTimesBySource.remove(src)
+            }
+            if (now - lastCaptureFinishedMs < MIN_CAPTURE_GAP_MS) return false
+            if (captureTimesGlobal.size >= MAX_CAPTURES_GLOBAL) return false
+            if ((perSource?.size ?: 0) >= MAX_CAPTURES_PER_SOURCE) return false
+            captureTimesGlobal.add(now)
+            captureTimesBySource.getOrPut(src) { ArrayList() }.add(now)
+            return true
+        }
+    }
+
+    private fun markCaptureFinished() {
+        synchronized(rateLock) {
+            lastCaptureFinishedMs = SystemClock.elapsedRealtime()
+        }
+    }
+
     private fun handlePacket(
         sock: DatagramSocket,
         data: ByteArray,
         address: InetAddress,
         port: Int,
     ) {
+        if (!sourceAllowed(address)) {
+            Log.w(TAG, "ignoring challenge from unlisted peer ${address.hostAddress}")
+            return
+        }
         val challenge = Protocol.parseChallenge(data)
         if (challenge == null) {
             Log.d(TAG, "ignoring malformed packet (${data.size} bytes)")
@@ -172,9 +224,13 @@ class ChallengeServer(
             if (capturingNonceKey != null) {
                 if (capturingNonceKey == key) {
                     Log.d(TAG, "duplicate challenge during capture; ignoring")
-                } else {
+                } else if (sourceAllowed(address)) {
                     sendError(sock, challenge.nonce, "busy", address, port)
                 }
+                return
+            }
+            if (!reserveCapture(address)) {
+                Log.w(TAG, "rate-limited challenge from ${address.hostAddress}; ignoring")
                 return
             }
             capturingNonceKey = key
@@ -217,6 +273,7 @@ class ChallengeServer(
             synchronized(cacheLock) {
                 if (capturingNonceKey == key) capturingNonceKey = null
             }
+            markCaptureFinished()
         }
     }
 
@@ -324,7 +381,14 @@ class ChallengeServer(
         }
     }
 
-    private companion object {
-        const val TAG = "DeskKnockServer"
+    companion object {
+        private const val TAG = "DeskKnockServer"
+        const val PREFS_NAME = "desknock_prefs"
+        const val KEY_ALLOWED_LINUX_IP = "allowed_linux_ip"
+
+        private const val MAX_CAPTURES_PER_SOURCE = 6
+        private const val MAX_CAPTURES_GLOBAL = 12
+        private const val CAPTURE_BUDGET_WINDOW_MS = 60_000L
+        private const val MIN_CAPTURE_GAP_MS = 500L
     }
 }

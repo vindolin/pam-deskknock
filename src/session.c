@@ -43,10 +43,12 @@ const char *dk_status_str(dk_status_t status)
 
 int dk_status_is_proof_failure(dk_status_t status)
 {
+    /* Only failures derived from a validly signed response prove that the
+     * tap proof was wrong.  Malformed packets, bad/forged signatures and
+     * remote error packets are unauthenticated (any LAN peer can inject
+     * them), so they must fall through like a timeout instead of forcing
+     * PAM_AUTH_ERR / lockouts. */
     switch (status) {
-    case DK_FAIL_MALFORMED:
-    case DK_FAIL_NONCE:
-    case DK_FAIL_SIGNATURE:
     case DK_FAIL_TOO_FEW_TAPS:
     case DK_FAIL_TAP_COUNT:
     case DK_FAIL_TAP_MISMATCH:
@@ -204,6 +206,7 @@ int dk_session_run_ex(const dk_config_t *cfg, dk_capture_t *cap,
     int got_remote_error = 0;
     char remote_error[32] = { 0 };
     int last_malformed = 0;
+    int last_bad_sig = 0;
     dk_response_t resp;
     memset(&resp, 0, sizeof(resp));
     size_t last_cap_count = 0;
@@ -326,11 +329,22 @@ int dk_session_run_ex(const dk_config_t *cfg, dk_capture_t *cap,
                     if (dk_response_decode(pkt, (size_t)n, &cand) == 0) {
                         if (CRYPTO_memcmp(cand.nonce, ch.nonce,
                                           DK_NONCE_LEN) == 0) {
-                            resp = cand;
-                            got_response = 1;
-                            break;
+                            char verr[192] = { 0 };
+                            if (dk_ecdsa_verify_response(pubkey, &cand, verr,
+                                                         sizeof(verr)) == 0) {
+                                resp = cand;
+                                got_response = 1;
+                                break;
+                            }
+                            /* Unsigned/forged response: ignore it and keep
+                             * waiting for the real phone rather than
+                             * aborting or reporting a proof failure. */
+                            last_bad_sig = 1;
+                            dk_log(DK_LOG_WARN,
+                                   "ignoring response with invalid signature: %s",
+                                   verr);
                         }
-                        continue; /* stale response for another nonce */
+                        continue; /* wrong nonce or invalid signature */
                     }
                     dk_error_t rerr;
                     if (dk_error_decode(pkt, (size_t)n, &rerr) == 0) {
@@ -339,7 +353,12 @@ int dk_session_run_ex(const dk_config_t *cfg, dk_capture_t *cap,
                             memcpy(remote_error, rerr.code,
                                    sizeof(remote_error));
                             got_remote_error = 1;
-                            break;
+                            dk_log(DK_LOG_WARN,
+                                   "ignoring unauthenticated remote error: %s",
+                                   remote_error);
+                            /* Error packets are not signed; keep waiting in
+                             * case this was spoofed and the phone still
+                             * sends a signed response before the deadline. */
                         }
                         continue;
                     }
@@ -362,7 +381,7 @@ int dk_session_run_ex(const dk_config_t *cfg, dk_capture_t *cap,
             }
         }
 
-        if (got_response || got_remote_error)
+        if (got_response)
             break;
         if (mono_ms() >= deadline) {
             break;
@@ -376,32 +395,14 @@ int dk_session_run_ex(const dk_config_t *cfg, dk_capture_t *cap,
     memcpy(res->linux_deltas, dk_capture_deltas(cap),
            res->linux_count * sizeof(res->linux_deltas[0]));
 
-    if (got_remote_error) {
-        res->status = DK_FAIL_REMOTE;
-        if (strcmp(remote_error, "too_few_taps") == 0)
-            res->status = DK_FAIL_TOO_FEW_TAPS;
-        set_detail(res, "phone reported error: %s", remote_error);
-        dk_log(DK_LOG_WARN, "phone reported error: %s", remote_error);
-    } else if (!got_response) {
-        res->status = last_malformed ? DK_FAIL_MALFORMED : DK_FAIL_TIMEOUT;
-        set_detail(res, last_malformed ? "no valid response from phone"
-                                       : "no response from phone before deadline");
-        dk_log(DK_LOG_WARN, "no usable response from phone (%s)",
-               last_malformed ? "malformed packets only" : "timeout");
-    } else {
+    if (got_response) {
         res->phone_count = resp.tap_count;
         memcpy(res->phone_deltas, resp.deltas_ms,
                resp.tap_count * sizeof(res->phone_deltas[0]));
 
         dk_log(DK_LOG_DEBUG, "response received: %zu phone taps", resp.tap_count);
 
-        EVP_PKEY *key = pubkey;
-        char verr[192] = { 0 };
-        if (dk_ecdsa_verify_response(key, &resp, verr, sizeof(verr)) != 0) {
-            res->status = DK_FAIL_SIGNATURE;
-            set_detail(res, "signature verification failed: %s", verr);
-            dk_log(DK_LOG_WARN, "signature verification failed: %s", verr);
-        } else if (res->linux_count < cfg->min_taps) {
+        if (res->linux_count < cfg->min_taps) {
             res->status = DK_FAIL_TOO_FEW_TAPS;
             set_detail(res, "too few taps: %zu (need %u)", res->linux_count,
                        cfg->min_taps);
@@ -455,6 +456,20 @@ int dk_session_run_ex(const dk_config_t *cfg, dk_capture_t *cap,
                 break;
             }
         }
+    } else if (got_remote_error) {
+        res->status = DK_FAIL_REMOTE;
+        set_detail(res, "phone reported error: %s", remote_error);
+        dk_log(DK_LOG_WARN, "phone reported error: %s", remote_error);
+    } else if (last_bad_sig) {
+        res->status = DK_FAIL_SIGNATURE;
+        set_detail(res, "no valid signed response from phone");
+        dk_log(DK_LOG_WARN, "no valid signed response from phone");
+    } else {
+        res->status = last_malformed ? DK_FAIL_MALFORMED : DK_FAIL_TIMEOUT;
+        set_detail(res, last_malformed ? "no valid response from phone"
+                                       : "no response from phone before deadline");
+        dk_log(DK_LOG_WARN, "no usable response from phone (%s)",
+               last_malformed ? "malformed packets only" : "timeout");
     }
 
     if (res->status != DK_OK)

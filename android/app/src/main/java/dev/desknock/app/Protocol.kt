@@ -15,7 +15,7 @@ object Protocol {
     const val MAX_TAPS = 16
     const val MIN_TAPS = 4
     const val MIN_WINDOW_MS = 500
-    const val MAX_WINDOW_MS = 10_000
+    const val MAX_WINDOW_MS = 5_000
     const val DEFAULT_WINDOW_MS = 3500
     private const val SIGN_DOMAIN = "pam_desknock/v1\n"
     private val B64_FLAGS = Base64.NO_WRAP

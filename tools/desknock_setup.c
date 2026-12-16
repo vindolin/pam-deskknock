@@ -17,6 +17,7 @@
 #include <fcntl.h>
 #include <limits.h>
 #include <openssl/evp.h>
+#include <openssl/x509.h>
 #include <pthread.h>
 #include <signal.h>
 #include <stdatomic.h>
@@ -905,6 +906,53 @@ static int validate_pubkey(const dk_config_t *cfg, char *err, size_t errlen)
     if (dk_pubkey_load(cfg, &key, err, errlen) != 0)
         return -1;
     EVP_PKEY_free(key);
+    return 0;
+}
+
+/* Short human-verifiable fingerprint: first 128 bits of SHA-256(SPKI DER),
+ * formatted as four groups of eight uppercase hex digits. Matches the Android
+ * app's DeskKnockCrypto.fingerprintOf(). */
+static int config_key_fingerprint(const dk_config_t *cfg, char *out,
+                                  size_t cap)
+{
+    if (!cfg || !out || cap < 36)
+        return -1;
+    EVP_PKEY *key = NULL;
+    char err[128] = { 0 };
+    if (dk_pubkey_load(cfg, &key, err, sizeof(err)) != 0)
+        return -1;
+    int len = i2d_PUBKEY(key, NULL);
+    if (len <= 0) {
+        EVP_PKEY_free(key);
+        return -1;
+    }
+    unsigned char *der = malloc((size_t)len);
+    if (!der) {
+        EVP_PKEY_free(key);
+        return -1;
+    }
+    unsigned char *p = der;
+    if (i2d_PUBKEY(key, &p) != len) {
+        free(der);
+        EVP_PKEY_free(key);
+        return -1;
+    }
+    unsigned char md[EVP_MAX_MD_SIZE];
+    unsigned int mdlen = 0;
+    int ok = EVP_Digest(der, (size_t)len, md, &mdlen, EVP_sha256(), NULL) == 1;
+    free(der);
+    EVP_PKEY_free(key);
+    if (!ok || mdlen < 16)
+        return -1;
+    static const char hex[] = "0123456789ABCDEF";
+    size_t o = 0;
+    for (int i = 0; i < 16; i++) {
+        if (i > 0 && i % 4 == 0)
+            out[o++] = ' ';
+        out[o++] = hex[(md[i] >> 4) & 0xf];
+        out[o++] = hex[md[i] & 0xf];
+    }
+    out[o] = '\0';
     return 0;
 }
 
@@ -2320,6 +2368,31 @@ static int tui_discover_phone(dk_config_t *cfg)
         return -1;
     if (sel == n)
         return 1;
+    if (found[sel].pub_b64[0]) {
+        dk_config_t keycfg;
+        dk_config_init(&keycfg);
+        snprintf(keycfg.public_key_b64, sizeof(keycfg.public_key_b64), "%s",
+                 found[sel].pub_b64);
+        char fp[64] = { 0 };
+        if (config_key_fingerprint(&keycfg, fp, sizeof(fp)) != 0) {
+            ui_error_msg("Discovered public key is invalid; enter the phone "
+                         "address and public key manually.");
+            return 1;
+        }
+        char q[512];
+        snprintf(q, sizeof(q),
+                 "DNS-SD is unauthenticated. Compare this key fingerprint with "
+                 "the one shown in the DeskKnock app:\n\n%s\n\n"
+                 "Only confirm if both fingerprints match exactly.",
+                 fp);
+        int confirmed = ui_yesno("Verify phone key", q, 0);
+        if (confirmed != 1) {
+            ui_error_msg("Key fingerprint not confirmed. Enter the phone address "
+                         "and public key manually and verify the fingerprint "
+                         "shown in the summary.");
+            return 1;
+        }
+    }
     snprintf(cfg->phone_ip, sizeof(cfg->phone_ip), "%s", found[sel].address);
     cfg->phone_port = found[sel].port;
     if (found[sel].pub_b64[0]) {
@@ -2349,6 +2422,15 @@ static int do_discover(void)
         if (found[i].pub_b64[0])
             printf(" [public key available]");
         printf("\n");
+        if (found[i].pub_b64[0]) {
+            dk_config_t kc;
+            dk_config_init(&kc);
+            snprintf(kc.public_key_b64, sizeof(kc.public_key_b64), "%s",
+                     found[i].pub_b64);
+            char fp[64] = { 0 };
+            if (config_key_fingerprint(&kc, fp, sizeof(fp)) == 0)
+                printf("     key fingerprint: %s\n", fp);
+        }
     }
     return 0;
 }
@@ -2849,6 +2931,10 @@ int main(int argc, char **argv)
     sb_appendf(&summary, "Key:     %s\n",
                cfg.public_key_b64[0] ? "inline public_key_b64"
                                      : cfg.public_key_file);
+    char key_fp[64] = { 0 };
+    if (config_key_fingerprint(&cfg, key_fp, sizeof(key_fp)) == 0)
+        sb_appendf(&summary, "Key fingerprint (compare with the phone app):\n  %s\n",
+                   key_fp);
     sb_appendf(&summary,
                "Tuning:  window=%u ms tolerance=%u ms extra=%u min=%u max=%u key=%u\n",
                (unsigned)cfg.window_ms, (unsigned)cfg.tolerance_ms,

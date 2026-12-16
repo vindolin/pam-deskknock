@@ -31,7 +31,7 @@ formats below complete that draft.
 | `v` | integer | Must be `1`. |
 | `type` | string | Must be `"challenge"`. |
 | `nonce` | string | Base64 of exactly 32 bytes from a CSPRNG (`RAND_bytes`). Fresh for every authentication attempt. |
-| `window_ms` | integer | Capture window in milliseconds. Linux default `3500`. The Android app accepts `500..10000` and ignores challenges outside that range. |
+| `window_ms` | integer | Capture window in milliseconds. Linux default `3500`. The Android app accepts `500..5000` and ignores challenges outside that range; it also rate-limits capture starts per source and globally, enforces a minimum gap between captures, and optionally only accepts challenges from a configured Linux host IP. |
 
 Linux sends the challenge once immediately, then retransmits it at most
 `retries` times (default 2) every `retransmit_ms` (default 400 ms) while still
@@ -40,9 +40,9 @@ same nonce as the same attempt:
 
 - If a capture for that nonce is already running, ignore the duplicate.
 - If a signed response or error for that nonce was produced within the last
-  10 seconds, re-send the cached packet immediately.
+  10 seconds, re-send the cached packet immediately (only to allowed sources).
 - A challenge with a different nonce while a capture is active receives an
-  `error` packet with code `busy` and is not captured.
+  `error` packet with code `busy` and is not captured (the phone ignores challenges from unlisted/rate-limited sources silently).
 
 ## 2. Response (Android → Linux)
 
@@ -77,8 +77,11 @@ find it without manually typing the IP:
 prefers IPv4 when both families are advertised, deduplicates results, and lets
 the user pick a phone; selecting it fills in `phone_ip`, `phone_port`, and
 `public_key_b64`. DNS-SD is **not** part of authentication and is not signed:
-a LAN attacker could advertise a different phone/key, so Linux pins the key in
-`/etc/pam_desknock.conf` after the user confirms the device. Manual IP/key
+a LAN attacker could advertise a different phone/key, so both the Android app
+and `desknock-setup` display the same short key fingerprint (first 128 bits of
+SHA-256 of the SPKI DER, e.g. `D00EDFCD 89751420 D053315B 772FDA58`) and the
+wizard requires the user to confirm they match before pinning the key in
+`/etc/pam_desknock.conf`. Manual IP/key
 entry and `--discover` (plain listing) are also available when Avahi is not
 installed. If the Android key is regenerated, restart the listener to update
 the advertisement.
@@ -101,9 +104,10 @@ produce one:
 | `busy` | Another nonce is currently being captured. |
 | `internal_error` | Capture or signing failed on the phone. |
 
-Linux maps `too_few_taps` to its `too_few_taps` failure and all other codes
-to a generic remote failure. Unknown error packets are ignored like malformed
-packets.
+Error packets are not signed and are therefore unauthenticated: Linux keeps
+waiting for a signed response until the deadline and maps every remote error
+packet (including `too_few_taps`) to `remote_error` / `PAM_IGNORE`. Unknown
+error packets are ignored like malformed packets.
 
 ## 4. Canonical signed payload
 
@@ -144,7 +148,11 @@ Example for `nonce = 00 01 ... 1f` and deltas `[0, 214, 431, 655]`:
    `CRYPTO_memcmp`. A response with another nonce is ignored (it may be a
    delayed reply to an earlier attempt).
 3. **Signature:** verify the DER signature over the canonical payload with the
-   pinned key. A bad signature immediately rejects the attempt.
+   pinned key as soon as a matching-nonce response arrives. A bad signature is
+   ignored and the module keeps waiting for a valid signed response until the
+   deadline (forged packets are injectable by a LAN peer and must not abort
+   the attempt or produce `PAM_AUTH_ERR`). Malformed and unsigned error
+   packets are likewise ignored while waiting.
 4. **Tap count:** Linux must have at least `min_taps` (default 4) and at most
    `max_taps` (default 8) taps. The phone must report at least as many events
    as Linux and at most `max_taps + max_extra_taps` (default 8 + 2) events.
@@ -220,8 +228,8 @@ Example for `nonce = 00 01 ... 1f` and deltas `[0, 214, 431, 655]`:
 | Condition | Internal status | PAM result |
 |---|---|---|
 | Valid signature, matching taps | `ok` | `PAM_SUCCESS` |
-| Invalid/malformed proof, nonce, signature, tap count/timing | `malformed_packet`, `nonce_mismatch`, `bad_signature`, `too_few_taps`, `tap_count_mismatch`, `tap_mismatch` | `PAM_AUTH_ERR` |
-| Timeout, network, key/config error, remote non-`too_few_taps` error | `timeout`, `network_error`, `key_error`, `config_error`, `remote_error`, … | `PAM_IGNORE` |
+| Valid signature, tap count/timing mismatch or too few Linux taps | `too_few_taps`, `tap_count_mismatch`, `tap_mismatch` | `PAM_AUTH_ERR` |
+| Timeout, network, key/config error, any remote error packet (including `too_few_taps`), or only malformed/bad-signature packets received | `timeout`, `network_error`, `key_error`, `config_error`, `remote_error`, `malformed_packet`, `bad_signature`, … | `PAM_IGNORE` |
 
 Both `PAM_AUTH_ERR` and `PAM_IGNORE` fall through to `pam_unix.so` in the
 recommended stack (`auth [success=1 default=ignore] pam_desknock.so ...`).

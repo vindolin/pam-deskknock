@@ -147,6 +147,8 @@ def main():
         send(m, "\r")
         read_until(m, "Enter phone IP manually")
         send(m, "\r")  # first item: discovered phone
+        read_until(m, "fingerprint")
+        send(m, "y")  # confirm the displayed key fingerprint
         read_until(m, "PEM file path")
         send(m, "\r")  # keep discovered public key
         read_until(m, "field to edit")

@@ -6,9 +6,11 @@ import android.security.keystore.KeyProperties
 import android.util.Base64
 import java.security.KeyPairGenerator
 import java.security.KeyStore
+import java.security.MessageDigest
 import java.security.PrivateKey
 import java.security.Signature
 import java.security.spec.ECGenParameterSpec
+import java.util.Locale
 
 /**
  * Hardware-backed ECDSA P-256 key in Android Keystore (StrongBox where
@@ -22,7 +24,22 @@ object DeskKnockCrypto {
     private const val ALIAS = "desknock_p256_v1"
     private const val PROVIDER = "AndroidKeyStore"
 
-    data class PublicKeyInfo(val spkiBase64: String, val pem: String)
+    data class PublicKeyInfo(
+        val spkiBase64: String,
+        val pem: String,
+        val fingerprint: String,
+    )
+
+    /** First 128 bits of SHA-256(SPKI DER), grouped as XXXX... 8 hex groups. */
+    fun fingerprintOf(spki: ByteArray): String {
+        val digest = MessageDigest.getInstance("SHA-256").digest(spki)
+        return digest.copyOfRange(0, 16)
+            .toList()
+            .chunked(4)
+            .joinToString(" ") { chunk ->
+                chunk.joinToString("") { String.format(Locale.ROOT, "%02X", it.toInt() and 0xFF) }
+            }
+    }
 
     @Synchronized
     fun getOrCreateKey(): PublicKeyInfo {
@@ -85,7 +102,7 @@ object DeskKnockCrypto {
             b64.chunked(64).forEach { append(it).append('\n') }
             append("-----END PUBLIC KEY-----\n")
         }
-        return PublicKeyInfo(b64, pem)
+        return PublicKeyInfo(b64, pem, fingerprintOf(spki))
     }
 
     @Synchronized

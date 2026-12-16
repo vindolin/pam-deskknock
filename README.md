@@ -44,8 +44,11 @@ The full wire format and signing rules are in
    report up to `max_extra_taps` (default 2) additional ring/bounce events; in
    that case Linux searches for an ordered subset of phone events of the same
    count as the Linux taps whose intervals all match within tolerance.
-5. On success PAM returns `PAM_SUCCESS`; proof failures return `PAM_AUTH_ERR`,
-   timeouts/unavailable phone/config errors return `PAM_IGNORE`.
+5. On success PAM returns `PAM_SUCCESS`; only a validly signed response that
+   fails tap verification returns `PAM_AUTH_ERR`. Timeouts, unavailable
+   phone/config errors, remote error packets, and malformed/forged/bad-signature
+   packets return `PAM_IGNORE` (unauthenticated network packets never abort a
+   valid attempt or count as proof failures).
 
 ## Repository layout
 
@@ -162,12 +165,14 @@ AndroidX or other runtime dependencies):
   lacks a raw accelerometer (15 ms RMS envelope, 0.03 m/s² floor, 1.5× rise
   ratio, 140 ms refractory).
 - `Protocol.kt` — strict v1 challenge parsing (canonical base64 nonce, window
-  clamped to 500..10000 ms), canonical signed payload builder, response/error
+  clamped to 500..5000 ms), canonical signed payload builder, response/error
   JSON builders.
 - `ChallengeServer.kt` — UDP listener on `0.0.0.0:47653`; one capture at a
   time, duplicate-nonce deduplication and 10 s cached-response resend, sensor
   registration on a `HandlerThread`, error replies for `too_few_taps`,
-  `sensor_unavailable`, `busy`, `internal_error`.
+  `sensor_unavailable`, `busy`, `internal_error`. Captures are rate-limited
+  (per source and globally, with a post-capture gap) and an optional allowed
+  Linux host IP can be configured in the app to ignore other LAN peers.
 - `DeskKnockService.kt` — foreground service (`connectedDevice` type) with a
   partial wake lock so the listener and sensor work while the screen is locked;
   notification has a Stop action. Starting the listener persists an auto-start
@@ -205,6 +210,10 @@ A debug APK built during this session is at `dist/DeskKnock-debug.apk`.
 3. Tap **Copy config** in the app and paste the snippet into
    `/etc/pam_desknock.conf` on the Linux machine (or copy the key into a PEM
    file and set `public_key_file`). Set `phone_ip` to the phone's LAN IP.
+   If you use `desknock-setup`'s mDNS discovery, compare the key fingerprint
+   shown by the wizard with the one shown under the public key in the app and
+   confirm only if they match exactly. On a shared LAN, also set the Linux
+   host's IP as the allowed peer in the app.
 4. Start the listener in the app (**Start listening**). Keep the notification
    service running; disable battery optimization for DeskKnock if your phone
    aggressively kills background apps. The phone can be locked and resting on
@@ -232,7 +241,7 @@ rejected, and invalid values fail closed (the module falls back to password).
 | `phone_port`        | `47653`              | UDP port the phone listens on.                                                                 |
 | `public_key_file`   | —                   | PEM public key path. Set exactly one of this or `public_key_b64`.                              |
 | `public_key_b64`    | —                   | Base64 SPKI DER public key (as exported by the app).                                           |
-| `window_ms`         | `3500`               | Capture window in ms (100..60000 Linux side; Android accepts 500..10000).                      |
+| `window_ms`         | `3500`               | Capture window in ms (100..60000 Linux side; Android accepts 500..5000).                       |
 | `tolerance_ms`      | `15`                 | Inclusive max difference per relative tap interval.                                            |
 | `min_taps`          | `4`                  | Minimum accepted taps (4..16).                                                                 |
 | `max_taps`          | `8`                  | Maximum accepted taps (`min_taps`..16).                                                        |
@@ -337,14 +346,20 @@ also useful for a firewall/packet-path check before relying on the phone.
 - **Replay protection:** every attempt uses a fresh 32-byte `RAND_bytes` nonce;
   the nonce is inside the signed payload and compared in constant time.
 - **Authentication:** ECDSA P-256 / SHA-256 with a pinned public key. Non-P-256
-  keys and malformed DER signatures are rejected.
+  keys and malformed DER signatures are rejected. The app shows the key
+  fingerprint (first 128 bits of SHA-256 of the SPKI DER); `desknock-setup`
+  shows the same fingerprint and requires explicit confirmation before pinning
+  a key discovered via mDNS.
 - **Co-presence is probabilistic:** any phone with the key that senses a
   matching vibration sequence can sign; the ±15 ms tolerance is the security
   parameter separating a remote attacker from a phone on the same desk.
 - **UDP challenge is unauthenticated:** a LAN attacker can make the phone
-  sample the sensor (one capture at a time, window capped at 10 s) but cannot
-  obtain a valid signature for a nonce without the key; the Linux module ignores
-  responses with unknown nonces. Restrict the phone's UDP port to the LAN.
+  send challenges, make the phone sample the sensor, and obtain signatures for
+  nonce/timing pairs the phone actually detects (rate-limited, one capture at a
+  time, window capped at 5 s). It cannot forge a signature for arbitrary deltas,
+  and the Linux module ignores responses with unknown nonces or invalid
+  signatures. Restrict the phone's UDP port to the LAN and set the allowed
+  Linux host IP in the app on shared networks.
 - **Private key:** generated inside Android Keystore (StrongBox where
   available), non-exportable, not user-auth-bound so locked-phone replies work.
   Anyone with the unlocked phone and the app can answer challenges by design.
