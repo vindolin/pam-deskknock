@@ -14,6 +14,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.text.TextUtils
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
@@ -108,6 +109,11 @@ class MainActivity : Activity() {
             typeface = pixelFont
             setPadding(0, dp(4), 0, dp(12))
             setTextIsSelectable(true)
+            // Fixed-height info block so running/stopped status wrapping never
+            // shifts the Start/Stop button row vertically.
+            minLines = 6
+            maxLines = 6
+            ellipsize = TextUtils.TruncateAt.END
         }
         root.addView(infoView)
 
@@ -154,12 +160,20 @@ class MainActivity : Activity() {
             typeface = pixelFont
             setPixelFontSize(9f)
             setTextIsSelectable(true)
-            setPadding(dp(10), dp(10), dp(10), dp(10))
-            setBackgroundColor(Color.parseColor("#EEEEEE"))
+            setPadding(dp(14), dp(14), dp(14), dp(14))
+            setBackgroundResource(R.drawable.frame_pixel_key)
             setTextColor(Color.BLACK)
             text = "Generating key in Android Keystore..."
         }
-        root.addView(keyView)
+        root.addView(
+            keyView,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply {
+                bottomMargin = dp(12)
+            },
+        )
 
         val keyButtons = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
