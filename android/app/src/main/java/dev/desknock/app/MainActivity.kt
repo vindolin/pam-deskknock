@@ -368,7 +368,7 @@ class MainActivity : Activity() {
         minimumHeight = 0
         // The 9-patch has ~9dp fixed bevel on left/right and ~21dp on the
         // bottom; pad beyond those so text stays inside the bright fill.
-        setPadding(dp(12), 0, dp(12), dp(12))
+        setPadding(dp(12), 0, dp(12), dp(10))
         includeFontPadding = false
     }
 
