@@ -32,6 +32,7 @@ import com.google.zxing.MultiFormatReader
 import com.google.zxing.PlanarYUVLuminanceSource
 import com.google.zxing.common.HybridBinarizer
 import java.util.EnumMap
+import kotlin.math.roundToInt
 
 /** Camera QR scanner used only for the one-time Linux pairing flow. */
 class QrScanActivity : Activity(), TextureView.SurfaceTextureListener {
@@ -44,6 +45,10 @@ class QrScanActivity : Activity(), TextureView.SurfaceTextureListener {
     private var lastDecodeMs = 0L
     private var finished = false
     private var wanted = false
+    private var previewSize: Size? = null
+    private var previewSwapAxes = false
+    private var parentWidth = 0
+    private var parentHeight = 0
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -117,15 +122,50 @@ class QrScanActivity : Activity(), TextureView.SurfaceTextureListener {
         width: Int,
         height: Int,
     ) {
+        if (parentWidth == 0 || parentHeight == 0) {
+            parentWidth = width
+            parentHeight = height
+        }
         if (wanted &&
             checkSelfPermission(Manifest.permission.CAMERA) ==
             PackageManager.PERMISSION_GRANTED
         ) {
             openCamera()
         }
+        fitPreviewToParent()
     }
 
-    override fun onSurfaceTextureSizeChanged(surface: SurfaceTexture, width: Int, height: Int) {}
+    override fun onSurfaceTextureSizeChanged(surface: SurfaceTexture, width: Int, height: Int) {
+        fitPreviewToParent()
+    }
+
+    /** Center-crop the preview to fill the screen without stretching it. */
+    private fun fitPreviewToParent() {
+        val size = previewSize ?: return
+        if (parentWidth <= 0 || parentHeight <= 0) return
+        val contentAspect = if (previewSwapAxes) {
+            size.height.toFloat() / size.width.toFloat()
+        } else {
+            size.width.toFloat() / size.height.toFloat()
+        }
+        val viewAspect = parentWidth.toFloat() / parentHeight.toFloat()
+        val targetW: Int
+        val targetH: Int
+        if (contentAspect > viewAspect) {
+            targetH = parentHeight
+            targetW = (parentHeight * contentAspect).roundToInt()
+        } else {
+            targetW = parentWidth
+            targetH = (parentWidth / contentAspect).roundToInt()
+        }
+        val lp = textureView.layoutParams
+        if (lp != null && lp.width == targetW && lp.height == targetH) return
+        textureView.layoutParams = FrameLayout.LayoutParams(
+            targetW,
+            targetH,
+            Gravity.CENTER,
+        )
+    }
     override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean = true
     override fun onSurfaceTextureUpdated(surface: SurfaceTexture) {}
 
@@ -167,6 +207,11 @@ class QrScanActivity : Activity(), TextureView.SurfaceTextureListener {
             .filter { it.width.toLong() * it.height <= 1280L * 720L }
             .maxByOrNull { it.width * it.height }
             ?: sizes.minByOrNull { it.width * it.height }!!
+        val sensorOrientation =
+            chars.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 90
+        previewSize = target
+        previewSwapAxes = sensorOrientation % 180 != 0
+        fitPreviewToParent()
         val ir = ImageReader.newInstance(target.width, target.height, ImageFormat.YUV_420_888, 2)
         ir.setOnImageAvailableListener({ r -> processImage(r) }, handler)
         reader = ir
