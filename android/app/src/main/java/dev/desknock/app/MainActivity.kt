@@ -162,6 +162,8 @@ class MainActivity : Activity() {
             setTextIsSelectable(true)
             setPadding(dp(14), dp(14), dp(14), dp(14))
             setBackgroundResource(R.drawable.frame_pixel_key)
+            setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.key_icon, 0, 0, 0)
+            compoundDrawablePadding = dp(8)
             setTextColor(Color.BLACK)
             text = "Generating key in Android Keystore..."
         }
