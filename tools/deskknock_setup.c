@@ -2888,6 +2888,7 @@ static void usage(FILE *f)
             "  --no-discover            Skip automatic mDNS discovery in the wizard\n"
             "  --no-tui                 Force plain line-based UI even on a TTY\n"
             "  --pair-ip IP             Local IPv4 address to put in the --pair QR (default: auto)\n"
+            "  --pair-port PORT         UDP port to listen on during --pair (default: ephemeral)\n"
             "  --pair-timeout SEC       Seconds to wait for the phone during --pair (default: 120)\n"
             "  --help                   Show this help\n");
 }
@@ -3095,6 +3096,20 @@ static int print_pair_qr(const char *text)
 #endif
 }
 
+static int is_virtual_iface(const char *name)
+{
+    static const char *const prefixes[] = {
+        "lo", "docker", "br-", "veth", "virbr", "tun", "tap", "wg",
+        "zt", "tailscale", "ppp", "dummy", "sit", "ip6tnl", "gre",
+        "v4-", "rmnet", "ccmni", "podman", "cni", "flannel", "kube",
+    };
+    for (size_t i = 0; i < sizeof(prefixes) / sizeof(prefixes[0]); i++) {
+        if (strncmp(name, prefixes[i], strlen(prefixes[i])) == 0)
+            return 1;
+    }
+    return 0;
+}
+
 static int detect_local_ipv4(char *out, size_t cap)
 {
     struct ifaddrs *ifas = NULL;
@@ -3107,13 +3122,22 @@ static int detect_local_ipv4(char *out, size_t cap)
             continue;
         if (!(ifa->ifa_flags & IFF_UP) || (ifa->ifa_flags & IFF_LOOPBACK))
             continue;
+        if (!ifa->ifa_name || is_virtual_iface(ifa->ifa_name))
+            continue;
         struct sockaddr_in *sin = (struct sockaddr_in *)ifa->ifa_addr;
         uint32_t a = ntohl(sin->sin_addr.s_addr);
         if ((a >> 24) == 127 || a == 0 || (a >> 16) == 0xa9fe)
             continue;
         int score = 1;
         if ((a >> 24) == 10 || (a >> 20) == 0xac1 || (a >> 16) == 0xc0a8)
-            score = 3;
+            score += 2;
+        const char *nm = ifa->ifa_name;
+        if (strncmp(nm, "wl", 2) == 0 || strncmp(nm, "wlan", 4) == 0)
+            score += 10;
+        else if (strncmp(nm, "en", 2) == 0 || strncmp(nm, "eth", 3) == 0)
+            score += 9;
+        else if (strncmp(nm, "usb", 3) == 0 || strncmp(nm, "rndis", 5) == 0)
+            score += 5;
         char ip[INET_ADDRSTRLEN];
         if (!inet_ntop(AF_INET, &sin->sin_addr, ip, sizeof(ip)))
             continue;
@@ -3130,10 +3154,11 @@ static int detect_local_ipv4(char *out, size_t cap)
 }
 
 static int do_pair(const char *conf_path, const char *pair_ip_opt,
-                   int timeout_s, int yes)
+                   uint16_t pair_port_opt, int timeout_s, int yes)
 {
 #if !defined(HAVE_QRENCODE)
-    (void)conf_path; (void)pair_ip_opt; (void)timeout_s; (void)yes;
+    (void)conf_path; (void)pair_ip_opt; (void)pair_port_opt;
+    (void)timeout_s; (void)yes;
     fprintf(stderr,
             "Pairing mode needs libqrencode (install libqrencode-dev and rebuild).\n");
     return 1;
@@ -3161,7 +3186,7 @@ static int do_pair(const char *conf_path, const char *pair_ip_opt,
     memset(&addr, 0, sizeof(addr));
     addr.sin_family = AF_INET;
     addr.sin_addr.s_addr = htonl(INADDR_ANY);
-    addr.sin_port = 0;
+    addr.sin_port = htons(pair_port_opt);
     if (bind(sock, (struct sockaddr *)&addr, sizeof(addr)) != 0) {
         perror("bind");
         close(sock);
@@ -3192,7 +3217,10 @@ static int do_pair(const char *conf_path, const char *pair_ip_opt,
         close(sock);
         return 1;
     }
-    printf("\nLinux pairing endpoint: %s:%u (waiting up to %d s)...\n",
+    printf("\nLinux pairing endpoint: %s:%u (waiting up to %d s)...\n"
+           "If the phone cannot reach this address, check that the host "
+           "firewall allows inbound UDP to this port and/or rerun with "
+           "--pair-ip <LAN IP> [--pair-port PORT].\n",
            local_ip, (unsigned)port, timeout_s);
     fflush(stdout);
 
@@ -3244,7 +3272,11 @@ static int do_pair(const char *conf_path, const char *pair_ip_opt,
     }
     close(sock);
     if (!pub_b64[0]) {
-        fprintf(stderr, "pairing timed out (no valid phone response)\n");
+        fprintf(stderr,
+                "pairing timed out (no valid phone response received on %s:%u)\n"
+                "Check that the phone can reach %s:%u (host firewall / Wi-Fi "
+                "client isolation) and that --pair-ip is the LAN address.\n",
+                local_ip, (unsigned)port, local_ip, (unsigned)port);
         return 1;
     }
 
@@ -3305,6 +3337,7 @@ int main(int argc, char **argv)
     int yes = 0, dry_run = 0, skip_test = 0, force = 0, debug = 0;
     int no_discover = 0;
     int pair_timeout = 120;
+    uint16_t pair_port = 0;
     const char *pair_ip = NULL;
     const char *conf_path = DK_DEFAULT_CONF;
     const char *pam_opt = NULL;
@@ -3328,6 +3361,14 @@ int main(int argc, char **argv)
             mode_pair = 1;
         } else if (strcmp(a, "--pair-ip") == 0 && i + 1 < argc) {
             pair_ip = argv[++i];
+        } else if (strcmp(a, "--pair-port") == 0 && i + 1 < argc) {
+            char *end = NULL;
+            unsigned long v = strtoul(argv[++i], &end, 10);
+            if (!end || *end || v == 0 || v > 65535) {
+                fprintf(stderr, "invalid --pair-port (1..65535)\n");
+                return 2;
+            }
+            pair_port = (uint16_t)v;
         } else if (strcmp(a, "--pair-timeout") == 0 && i + 1 < argc) {
             char *end = NULL;
             long v = strtol(argv[++i], &end, 10);
@@ -3399,7 +3440,7 @@ int main(int argc, char **argv)
     if (mode_discover)
         return do_discover();
     if (mode_pair)
-        return do_pair(conf_path, pair_ip, pair_timeout, yes);
+        return do_pair(conf_path, pair_ip, pair_port, pair_timeout, yes);
     if (mode_restore) {
         char err[512] = { 0 };
         if (restore_backup_dir(backup_root, conf_path, pam_opt, err,

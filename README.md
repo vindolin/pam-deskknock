@@ -314,7 +314,7 @@ Flags for unattended use: `--yes --skip-test --force`, `--conf`, `--pam-auth`,
 `--backup-dir`, `--phone-ip`, `--phone-port`, `--public-key-b64`,
 `--public-key-file`, `--window-ms`, `--tolerance-ms`, `--min-taps`,
 `--max-taps`, `--max-extra-taps`, `--key-code`, `--dry-run`,
-`--no-discover`, `--no-tui`, `--pair-ip`, `--pair-timeout`. The `--pair` mode
+`--no-discover`, `--no-tui`, `--pair-ip`, `--pair-port`, `--pair-timeout`. The `--pair` mode
 shows a one-time QR for the app's **Pair with Linux** scanner and verifies the
 phone's signed pairing response (use `--yes` to write the resulting config
 without prompting). The `--try` mode runs one live tap test using the
