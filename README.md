@@ -169,6 +169,11 @@ AndroidX or other runtime dependencies):
   preference; explicit Stop clears it.
 - `BootReceiver.kt` — restarts the foreground listener after
   `BOOT_COMPLETED` or app update when auto-start was enabled.
+- `MdnsAdvertiser.kt` — advertises the listener via Android NSD/mDNS as
+  `_desknock._udp` with TXT records `v=1`, `model=<device>`, and
+  `pub=<base64 SPKI public key>` (held together with a Wi-Fi multicast lock)
+  so the Linux setup wizard can discover the phone and its key automatically.
+  If you generate a new key, Stop and Start listening again to re-advertise it.
 - `MainActivity.kt` — programmatic setup UI: start/stop listener, phone LAN IP
   display, public key display, Copy key / Copy config snippet buttons (snippet
   includes `phone_ip`, `phone_port`, `public_key_b64`), and key regeneration.
@@ -245,13 +250,20 @@ sudo desknock-setup               # ncurses TUI wizard
 The interactive TUI (ncursesw; automatically used on a TTY, with a plain
 line-based fallback for pipes or `--no-tui`) provides:
 
+- Framed panels, a 7-step progress tracker in the header, and a color theme
+  (respects `NO_COLOR`; falls back to bold/reverse).
 - Preflight screen with colored `[OK]/[WARN]` checks.
-- Centered input dialogs for phone IP and public key (paste `public_key_b64`,
-  a PEM path, or a `public_key_b64 = ...` line; supports cursor editing).
-- Advanced options menu for every config field.
-- Live tap-test screen with a progress bar/countdown while the capture runs,
-  result deltas, and Retry / Adjust tolerance / Skip / Cancel actions.
-- Scrollable, colorized PAM diff preview and yes/no confirmation dialog.
+- Boxed input dialogs for phone IP and public key with cursor editing, horizontal
+  scrolling, help text, and character count.
+- Advanced options menu with highlighted selection bars and scrollbar.
+- Live tap-test dashboard with a CAPTURING/WAITING/DONE badge, pulsing tap
+  prompt, animated progress bar, countdown, spinner while awaiting the phone,
+  attempt number, and result deltas. Step 5 loops after every attempt: on PASS
+  you can choose "Test again (practice)" or "Continue to PAM setup" (plus
+  Adjust tolerance/Cancel); on FAIL you get Retry / Adjust tolerance /
+  Continue without a passing test / Cancel.
+- Scrollable, colorized PAM diff preview with scroll percentage and styled
+  Yes/No buttons.
 - Final summary with config path, PAM path, backup path, rollback command.
 
 The wizard validates the P-256 key using the same crypto code as the module
@@ -262,6 +274,7 @@ the latest one in `LATEST`. Other modes:
 
 ```sh
 desknock-setup --status                          # module/config/PAM/backup state
+desknock-setup --discover                        # list phones advertised via mDNS
 desknock-setup --test --conf /etc/pam_desknock.conf
 sudo desknock-setup --restore                    # restore latest PAM + config backup
 desknock-setup --dry-run --skip-test --force \
@@ -272,7 +285,9 @@ desknock-setup --dry-run --skip-test --force \
 Flags for unattended use: `--yes --skip-test --force`, `--conf`, `--pam-auth`,
 `--backup-dir`, `--phone-ip`, `--phone-port`, `--public-key-b64`,
 `--public-key-file`, `--window-ms`, `--tolerance-ms`, `--min-taps`,
-`--max-taps`, `--max-extra-taps`, `--key-code`, `--dry-run`.
+`--max-taps`, `--max-extra-taps`, `--key-code`, `--dry-run`,
+`--no-discover`, `--no-tui`. The `--discover` mode prints discovered phones
+(name, IP:port, model, whether a public key is available) and exits.
 
 The PAM planner inserts the DeskKnock line before `pam_unix.so`, computes the
 `success=N` skip count from the existing `pam_unix` control (including

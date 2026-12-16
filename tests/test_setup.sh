@@ -124,7 +124,23 @@ grep -q 'phone:  127.0.0.1' "$TMP/status.out" || fail "status missing phone info
 grep -q 'pam_desknock configured' "$TMP/status.out" || fail "status missing PAM state"
 pass "status"
 
-# --- 7. ncurses TUI smoke test via PTY ---
+# --- 7. mDNS discovery CLI with a fake avahi-browse ---
+mkdir -p "$TMP/fakebin"
+cat > "$TMP/fakebin/avahi-browse" <<EOS
+#!/bin/sh
+cat <<'EOP'
++;eth0;IPv4;DeskKnock;_desknock._udp;local
+=;eth0;IPv4;DeskKnock;_desknock._udp;local;android.local;192.168.178.176;47653;"v=1" "pub=${PUB}" "model=23117RA68G"
+=;eth0;IPv6;DeskKnock;_desknock._udp;local;android.local;fe80::1;47653;"v=1" "pub=${PUB}" "model=23117RA68G"
+EOP
+EOS
+chmod +x "$TMP/fakebin/avahi-browse"
+PATH="$TMP/fakebin:$PATH" ./build/desknock-setup --discover > "$TMP/discover.out"
+grep -q 'DeskKnock — 192.168.178.176:47653 (23117RA68G) \[public key available\]' "$TMP/discover.out" || fail "discover output missing phone"
+[ "$(grep -c '^  [0-9])' "$TMP/discover.out")" -eq 1 ] || fail "IPv6 duplicate was not filtered"
+pass "mDNS discovery CLI"
+
+# --- 8. ncurses TUI smoke test via PTY ---
 DK_TEST_PUB="$PUB" python3 tests/test_setup_tui.py
 
 echo "test_setup: all checks passed"

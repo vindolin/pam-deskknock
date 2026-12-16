@@ -29,8 +29,9 @@ class ChallengeServer(
     private val listenPort: Int = Protocol.DEFAULT_PORT,
     private val onStatus: (String) -> Unit,
 ) {
+    private val appContext = context.applicationContext
     private val sensorManager =
-        context.applicationContext.getSystemService(Context.SENSOR_SERVICE) as SensorManager
+        appContext.getSystemService(Context.SENSOR_SERVICE) as SensorManager
     private val linearAccel: Sensor? =
         sensorManager.getDefaultSensor(Sensor.TYPE_LINEAR_ACCELERATION)
     private val accelerometer: Sensor? =
@@ -39,6 +40,9 @@ class ChallengeServer(
     private val sensorHandler = Handler(sensorThread.looper)
 
     private val running = AtomicBoolean(false)
+    private val mdnsLock = Any()
+    @Volatile
+    private var advertiser: MdnsAdvertiser? = null
     @Volatile
     private var serverThread: Thread? = null
     @Volatile
@@ -56,10 +60,33 @@ class ChallengeServer(
         val thread = Thread({ runLoop() }, "desknock-udp").apply { isDaemon = true }
         serverThread = thread
         thread.start()
+        Thread({ startMdnsAdvertiser() }, "desknock-mdns").apply {
+            isDaemon = true
+            start()
+        }
+    }
+
+    private fun startMdnsAdvertiser() {
+        val key = try {
+            DeskKnockCrypto.getOrCreateKey().spkiBase64
+        } catch (e: Exception) {
+            Log.w(TAG, "mDNS public key unavailable", e)
+            return
+        }
+        synchronized(mdnsLock) {
+            if (!running.get()) return
+            val adv = MdnsAdvertiser(appContext, listenPort)
+            advertiser = adv
+            adv.start(key)
+        }
     }
 
     fun stop() {
         if (!running.compareAndSet(true, false)) return
+        synchronized(mdnsLock) {
+            advertiser?.stop()
+            advertiser = null
+        }
         try {
             socket?.close()
         } catch (_: Exception) {

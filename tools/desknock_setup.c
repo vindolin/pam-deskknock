@@ -26,6 +26,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <sys/types.h>
 #include <time.h>
 #include <unistd.h>
@@ -988,6 +989,9 @@ typedef struct {
     int active;
     int no_tui;
     int colors;
+    int step;
+    const char *step_label;
+    int test_attempt;
 } ui_state_t;
 
 static ui_state_t g_ui;
@@ -997,7 +1001,27 @@ enum {
     PAIR_FAIL = 2,
     PAIR_WARN = 3,
     PAIR_TITLE = 4,
+    PAIR_ACCENT = 5,
+    PAIR_HILITE = 6,
+    PAIR_HOT = 7,
+    PAIR_BORDER = 8,
 };
+
+static const char *const ui_step_labels[] = {
+    "Preflight", "Phone", "Key", "Options", "Test", "PAM", "Done",
+};
+#define UI_STEP_COUNT ((int)(sizeof(ui_step_labels) / sizeof(ui_step_labels[0])))
+
+static void ui_set_step(int step, const char *label)
+{
+    g_ui.step = step;
+    g_ui.step_label = label;
+}
+
+static void ui_set_test_attempt(int attempt)
+{
+    g_ui.test_attempt = attempt < 1 ? 1 : attempt;
+}
 
 static void ui_log_silent(int level, const char *msg)
 {
@@ -1031,11 +1055,14 @@ static int ui_start(void)
         fprintf(stderr, "cannot initialize ncurses; falling back to line mode\n");
         return 0;
     }
+#if defined(NCURSES_VERSION)
+    set_escdelay(25);
+#endif
     cbreak();
     noecho();
     keypad(stdscr, TRUE);
     curs_set(0);
-    if (has_colors()) {
+    if (has_colors() && getenv("NO_COLOR") == NULL) {
         start_color();
 #if defined(NCURSES_VERSION)
         use_default_colors();
@@ -1043,14 +1070,21 @@ static int ui_start(void)
         init_pair(PAIR_FAIL, COLOR_RED, -1);
         init_pair(PAIR_WARN, COLOR_YELLOW, -1);
         init_pair(PAIR_TITLE, COLOR_CYAN, -1);
-        g_ui.colors = 1;
+        init_pair(PAIR_ACCENT, COLOR_MAGENTA, -1);
+        init_pair(PAIR_HILITE, COLOR_BLACK, COLOR_CYAN);
+        init_pair(PAIR_HOT, COLOR_BLACK, COLOR_GREEN);
+        init_pair(PAIR_BORDER, COLOR_BLUE, -1);
 #else
         init_pair(PAIR_OK, COLOR_GREEN, COLOR_BLACK);
         init_pair(PAIR_FAIL, COLOR_RED, COLOR_BLACK);
         init_pair(PAIR_WARN, COLOR_YELLOW, COLOR_BLACK);
         init_pair(PAIR_TITLE, COLOR_CYAN, COLOR_BLACK);
-        g_ui.colors = 1;
+        init_pair(PAIR_ACCENT, COLOR_MAGENTA, COLOR_BLACK);
+        init_pair(PAIR_HILITE, COLOR_BLACK, COLOR_CYAN);
+        init_pair(PAIR_HOT, COLOR_BLACK, COLOR_GREEN);
+        init_pair(PAIR_BORDER, COLOR_BLUE, COLOR_BLACK);
 #endif
+        g_ui.colors = 1;
     }
     g_ui.active = 1;
     dk_log_set_handler(ui_log_silent);
@@ -1065,6 +1099,147 @@ static attr_t ui_pair_attr(int pair)
     if (!g_ui.colors)
         return 0;
     return COLOR_PAIR(pair);
+}
+
+static attr_t ui_border_attr(void)
+{
+    return ui_pair_attr(PAIR_BORDER) | A_BOLD;
+}
+
+static void tui_shadow(int y, int x, int h, int w)
+{
+    attron(A_DIM);
+    if (y + h < LINES)
+        for (int c = 2; c < w + 2 && x + c < COLS; c++)
+            mvaddch(y + h, x + c, ' ');
+    if (x + w < COLS)
+        for (int r = 1; r <= h && y + r < LINES; r++)
+            mvaddch(y + r, x + w, ' ');
+    attroff(A_DIM);
+}
+
+static void tui_draw_panel(void)
+{
+    int top = 2, bottom = LINES - 2;
+    if (bottom <= top + 1)
+        return;
+    attr_t at = ui_border_attr();
+    attron(at);
+    mvaddch(top, 0, ACS_ULCORNER);
+    mvhline(top, 1, ACS_HLINE, COLS - 2);
+    mvaddch(top, COLS - 1, ACS_URCORNER);
+    mvvline(top + 1, 0, ACS_VLINE, bottom - top - 1);
+    mvvline(top + 1, COLS - 1, ACS_VLINE, bottom - top - 1);
+    mvaddch(bottom, 0, ACS_LLCORNER);
+    mvhline(bottom, 1, ACS_HLINE, COLS - 2);
+    mvaddch(bottom, COLS - 1, ACS_LRCORNER);
+    attroff(at);
+}
+
+static void tui_box_title(WINDOW *win, const char *title)
+{
+    wattron(win, ui_border_attr());
+    box(win, 0, 0);
+    wattroff(win, ui_border_attr());
+    if (!title || !*title)
+        return;
+    int w = getmaxx(win);
+    if (w < 12)
+        return;
+    char buf[128];
+    int avail = w - 10;
+    if (avail < 1)
+        avail = 1;
+    snprintf(buf, sizeof(buf), "%.*s", avail, title);
+    int tl = (int)strlen(buf);
+    int tx = (w - tl - 4) / 2;
+    if (tx < 2)
+        tx = 2;
+    wattron(win, ui_pair_attr(PAIR_TITLE) | A_BOLD);
+    mvwaddch(win, 0, tx - 1, ACS_LTEE);
+    mvwprintw(win, 0, tx, " %s ", buf);
+    waddch(win, ACS_RTEE);
+    wattroff(win, ui_pair_attr(PAIR_TITLE) | A_BOLD);
+}
+
+static void tui_draw_steps(void)
+{
+    int x = 2;
+    for (int i = 0; i < UI_STEP_COUNT; i++) {
+        char seg[40];
+        snprintf(seg, sizeof(seg), " %d %s ", i + 1, ui_step_labels[i]);
+        int len = (int)strlen(seg);
+        if (x + len >= COLS - 1)
+            break;
+        int current = (g_ui.step == i + 1);
+        int done = (g_ui.step > i + 1);
+        attr_t at = 0;
+        if (current)
+            at = g_ui.colors ? (ui_pair_attr(PAIR_HILITE) | A_BOLD)
+                             : (A_REVERSE | A_BOLD);
+        else if (done)
+            at = ui_pair_attr(PAIR_OK);
+        else
+            at = A_DIM;
+        if (at)
+            attron(at);
+        mvprintw(1, x, "%s", seg);
+        if (at)
+            attroff(at);
+        x += len;
+        if (i + 1 < UI_STEP_COUNT && x < COLS - 2) {
+            attron(ui_border_attr());
+            mvaddch(1, x, ACS_RARROW);
+            attroff(ui_border_attr());
+            x += 2;
+        }
+    }
+}
+
+static void tui_header(const char *title)
+{
+    attron(ui_pair_attr(PAIR_TITLE) | A_BOLD);
+    mvhline(0, 0, ' ', COLS);
+    mvaddch(0, 1, ACS_DIAMOND);
+    mvprintw(0, 3, "DeskKnock Setup");
+    attroff(ui_pair_attr(PAIR_TITLE) | A_BOLD);
+    if (title && *title) {
+        int tl = (int)strlen(title);
+        int tx = (COLS - tl) / 2;
+        if (tx > 22 && tx + tl < COLS - 14) {
+            attron(A_BOLD);
+            mvprintw(0, tx, "%s", title);
+            attroff(A_BOLD);
+        }
+    }
+    if (g_ui.step > 0) {
+        char st[48];
+        snprintf(st, sizeof(st), " Step %d/%d ", g_ui.step, UI_STEP_COUNT);
+        int sx = COLS - (int)strlen(st) - 1;
+        if (sx > 0) {
+            attron(ui_pair_attr(PAIR_ACCENT) | A_BOLD);
+            mvprintw(0, sx, "%s", st);
+            attroff(ui_pair_attr(PAIR_ACCENT) | A_BOLD);
+        }
+        tui_draw_steps();
+    } else {
+        attron(ui_border_attr());
+        mvhline(1, 0, ACS_HLINE, COLS);
+        attroff(ui_border_attr());
+    }
+}
+
+static void tui_footer(const char *hint)
+{
+    int y = LINES - 1;
+    if (g_ui.colors && hint && *hint == '[') {
+        /* keep normal reverse styling */
+    }
+    attr_t bar = g_ui.colors ? (ui_pair_attr(PAIR_HILITE) | A_BOLD) : A_REVERSE;
+    attron(bar);
+    mvhline(y, 0, ' ', COLS);
+    mvprintw(y, 1, " %s", hint);
+    attroff(bar);
 }
 
 static int tui_ensure_size(void)
@@ -1083,22 +1258,6 @@ static int tui_ensure_size(void)
         if (ch == KEY_RESIZE)
             continue;
     }
-}
-
-static void tui_header(const char *title)
-{
-    attron(ui_pair_attr(PAIR_TITLE) | A_BOLD);
-    mvhline(0, 0, ' ', COLS);
-    mvprintw(0, 1, "DeskKnock Setup — %s", title);
-    attroff(ui_pair_attr(PAIR_TITLE) | A_BOLD);
-}
-
-static void tui_footer(const char *hint)
-{
-    attron(A_REVERSE);
-    mvhline(LINES - 1, 0, ' ', COLS);
-    mvprintw(LINES - 1, 1, "%s", hint);
-    attroff(A_REVERSE);
 }
 
 static attr_t tui_line_attr(const char *line)
@@ -1189,7 +1348,7 @@ static int tui_info(const char *title, const char *body, const char *hint,
         size_t n = 0;
         if (wrap_text_lines(body, COLS - 4, &lines, &n) != 0)
             return -1;
-        int rows = LINES - 3;
+        int rows = LINES - 5;
         if (rows < 1)
             rows = 1;
         int max_scroll = n > (size_t)rows ? (int)n - rows : 0;
@@ -1200,6 +1359,7 @@ static int tui_info(const char *title, const char *body, const char *hint,
 
         erase();
         tui_header(title);
+        tui_draw_panel();
         for (int r = 0; r < rows; r++) {
             size_t idx = (size_t)(scroll + r);
             if (idx >= n)
@@ -1207,18 +1367,20 @@ static int tui_info(const char *title, const char *body, const char *hint,
             attr_t at = tui_line_attr(lines[idx]);
             if (at)
                 attron(at);
-            mvprintw(2 + r, 2, "%s", lines[idx]);
+            mvprintw(3 + r, 2, "%s", lines[idx]);
             if (at)
                 attroff(at);
         }
-        char foot[256];
-        if (n > (size_t)rows)
+        char foot[320];
+        if (n > (size_t)rows) {
+            int pct = max_scroll > 0 ? (scroll * 100) / max_scroll : 0;
             snprintf(foot, sizeof(foot),
-                     "%s  |  Up/Down or PgUp/PgDn: scroll  Enter: OK%s",
-                     hint, allow_quit ? "  q: cancel" : "");
-        else
+                     "%s  |  Up/Down PgUp/PgDn: scroll (%d%%)  Enter: OK%s",
+                     hint, pct, allow_quit ? "  q: cancel" : "");
+        } else {
             snprintf(foot, sizeof(foot), "%s%s", hint,
                      allow_quit ? "  |  q: cancel" : "");
+        }
         tui_footer(foot);
         refresh();
 
@@ -1295,63 +1457,94 @@ static int tui_input_dialog(const char *title, const char *label,
     for (;;) {
         if (tui_ensure_size() != 0)
             return -1;
-        int w = COLS - 4;
-        if (w > 110)
-            w = 110;
-        if (w < 40)
-            w = COLS - 2;
-        int h = 8 + help_lines;
-        if (h > LINES - 2)
-            h = LINES - 2;
+        int w = COLS - 8;
+        if (w > 104)
+            w = 104;
+        if (w < 44)
+            w = COLS - 4;
+        int h = 11 + help_lines;
+        if (h > LINES - 3)
+            h = LINES - 3;
         int y = (LINES - h) / 2;
         int x = (COLS - w) / 2;
+
+        erase();
+        tui_header(title);
+        tui_draw_panel();
+        tui_shadow(y, x, h, w);
+        refresh();
+
         WINDOW *win = newwin(h, w, y, x);
         if (!win)
             return -1;
         keypad(win, TRUE);
         curs_set(1);
-
         werase(win);
-        box(win, 0, 0);
-        wattron(win, A_BOLD);
-        mvwprintw(win, 1, 2, "%s", title);
-        wattroff(win, A_BOLD);
-        mvwprintw(win, 3, 2, "%s", label);
+        tui_box_title(win, title);
+
+        wattron(win, ui_pair_attr(PAIR_ACCENT) | A_BOLD);
+        mvwprintw(win, 2, 2, "%s", label);
+        wattroff(win, ui_pair_attr(PAIR_ACCENT) | A_BOLD);
         if (help) {
             char *hc = strdup(help);
             if (hc) {
-                int row = 4;
+                int row = 3;
                 char *save = hc;
-                while (save && *save && row < h - 4) {
+                while (save && *save && row < h - 5) {
                     char *nl = strchr(save, '\n');
                     if (nl)
                         *nl = '\0';
+                    wattron(win, A_DIM);
                     mvwaddnstr(win, row++, 2, save, w - 4);
+                    wattroff(win, A_DIM);
                     save = nl ? nl + 1 : NULL;
                 }
                 free(hc);
             }
         }
-        int field_row = h - 3;
+        int field_row = h - 4;
         int field_w = w - 4;
         if (field_w < 1)
             field_w = 1;
+
+        /* Draw a small inner box around the edit field. */
+        wattron(win, ui_border_attr());
+        mvwaddch(win, field_row - 1, 1, ACS_ULCORNER);
+        mvwhline(win, field_row - 1, 2, ACS_HLINE, w - 4);
+        mvwaddch(win, field_row - 1, w - 2, ACS_URCORNER);
+        mvwaddch(win, field_row, 1, ACS_VLINE);
+        mvwaddch(win, field_row, w - 2, ACS_VLINE);
+        mvwaddch(win, field_row + 1, 1, ACS_LLCORNER);
+        mvwhline(win, field_row + 1, 2, ACS_HLINE, w - 4);
+        mvwaddch(win, field_row + 1, w - 2, ACS_LRCORNER);
+        wattroff(win, ui_border_attr());
+
         if (cursor < view)
             view = cursor;
         if (cursor >= view + (size_t)field_w)
             view = cursor - (size_t)field_w + 1;
         if (view > len)
             view = 0;
-        mvwprintw(win, field_row, 1, " ");
-        mvwaddnstr(win, field_row, 2, buf + view, field_w);
-        for (int i = (int)(len > view ? (len - view < (size_t)field_w
-                                              ? len - view
-                                              : (size_t)field_w)
-                                       : 0);
-             i < field_w; i++)
-            mvwaddch(win, field_row, 2 + i, ' ');
+        wmove(win, field_row, 2);
+        wattron(win, A_BOLD);
+        for (int i = 0; i < field_w; i++) {
+            int idx = (int)view + i;
+            if (idx < (int)len)
+                waddch(win, (unsigned char)buf[idx]);
+            else
+                waddch(win, ' ');
+        }
+        wattroff(win, A_BOLD);
+        /* character count on the field's top border */
+        char count[32];
+        snprintf(count, sizeof(count), " %zu chars ", len);
+        if ((int)strlen(count) + 8 < w) {
+            mvwprintw(win, field_row - 1, w - 3 - (int)strlen(count), "%s", count);
+        }
+        wattron(win, A_DIM);
         mvwprintw(win, h - 1, 2,
-                  "Enter: OK  Esc: Cancel  Ctrl-U: clear  ←/→: move cursor");
+                  "Enter: OK   Esc: Cancel   Ctrl-U: clear   arrows: move cursor");
+        wattroff(win, A_DIM);
         wmove(win, field_row,
               2 + (int)(cursor >= view ? cursor - view : 0));
         wrefresh(win);
@@ -1437,46 +1630,64 @@ static int tui_yesno(const char *title, const char *question, int default_yes)
     for (;;) {
         if (tui_ensure_size() != 0)
             return -1;
-        int w = COLS - 4;
-        if (w > 78)
-            w = 78;
-        int h = 9;
+        int w = COLS - 8;
+        if (w > 80)
+            w = 80;
+        if (w < 44)
+            w = COLS - 4;
+        int h = 10;
         int y = (LINES - h) / 2;
         int x = (COLS - w) / 2;
+
+        erase();
+        tui_header(title);
+        tui_draw_panel();
+        tui_shadow(y, x, h, w);
+        refresh();
+
         WINDOW *win = newwin(h, w, y, x);
         if (!win)
             return -1;
         keypad(win, TRUE);
         werase(win);
-        box(win, 0, 0);
-        wattron(win, A_BOLD);
-        mvwprintw(win, 1, 2, "%s", title);
-        wattroff(win, A_BOLD);
+        tui_box_title(win, title);
         char **ql = NULL;
         size_t qn = 0;
-        if (wrap_text_lines(question, w - 4, &ql, &qn) != 0) {
+        if (wrap_text_lines(question, w - 6, &ql, &qn) != 0) {
             delwin(win);
             return -1;
         }
-        for (size_t i = 0; i < qn && (int)i < 3; i++)
-            mvwprintw(win, 3 + (int)i, 2, "%s", ql[i]);
+        for (size_t i = 0; i < qn && (int)i < 4; i++)
+            mvwprintw(win, 2 + (int)i, 3, "%s", ql[i]);
         for (size_t i = 0; i < qn; i++)
             free(ql[i]);
         free(ql);
-        int by = h - 3;
-        int bx = w / 2 - 10;
+
+        int by = h - 4;
+        int bx = w / 2 - 14;
+        const char *yes_label = "   Yes   ";
+        const char *no_label = "   No    ";
+        attr_t focus = g_ui.colors ? (ui_pair_attr(PAIR_HOT) | A_BOLD)
+                                   : (A_REVERSE | A_BOLD);
         if (sel == 0) {
-            wattron(win, A_REVERSE);
-            mvwprintw(win, by, bx, " [ Yes ] ");
-            wattroff(win, A_REVERSE);
-            mvwprintw(win, by, bx + 12, " [ No ] ");
+            attron(focus);
+            mvwprintw(win, by, bx, " %s ", yes_label);
+            attroff(focus);
+            wattron(win, ui_border_attr());
+            mvwprintw(win, by, bx + 16, " %s ", no_label);
+            wattroff(win, ui_border_attr());
         } else {
-            mvwprintw(win, by, bx, " [ Yes ] ");
-            wattron(win, A_REVERSE);
-            mvwprintw(win, by, bx + 12, " [ No ] ");
-            wattroff(win, A_REVERSE);
+            wattron(win, ui_border_attr());
+            mvwprintw(win, by, bx, " %s ", yes_label);
+            wattroff(win, ui_border_attr());
+            attron(focus);
+            mvwprintw(win, by, bx + 16, " %s ", no_label);
+            attroff(focus);
         }
-        mvwprintw(win, h - 1, 2, "←/→ or y/n: choose   Enter: confirm   Esc: cancel");
+        wattron(win, A_DIM);
+        mvwprintw(win, h - 1, 2,
+                  "Left/Right or y/n: choose   Enter: confirm   Esc: cancel");
+        wattroff(win, A_DIM);
         wrefresh(win);
         int ch = wgetch(win);
         delwin(win);
@@ -1510,7 +1721,7 @@ static int tui_menu(const char *title, const char *question,
     for (;;) {
         if (tui_ensure_size() != 0)
             return -1;
-        int rows = LINES - 7;
+        int rows = LINES - 8;
         if (rows < 1)
             rows = 1;
         if (sel < top)
@@ -1519,21 +1730,46 @@ static int tui_menu(const char *title, const char *question,
             top = sel - rows + 1;
         erase();
         tui_header(title);
-        mvprintw(2, 2, "%s", question);
+        tui_draw_panel();
+        wattron(stdscr, A_BOLD);
+        mvprintw(3, 2, "%.*s", COLS - 4, question ? question : "");
+        wattroff(stdscr, A_BOLD);
         for (int r = 0; r < rows; r++) {
             int idx = top + r;
             if (idx >= n)
                 break;
-            if (idx == sel)
-                attron(A_REVERSE);
-            mvprintw(4 + r, 2, "%s %s", idx == sel ? ">" : " ", items[idx]);
-            if (idx == sel)
-                attroff(A_REVERSE);
+            int y = 5 + r;
+            if (idx == sel) {
+                attr_t focus = g_ui.colors
+                                   ? (ui_pair_attr(PAIR_HILITE) | A_BOLD)
+                                   : (A_REVERSE | A_BOLD);
+                attron(focus);
+                mvhline(y, 2, ' ', COLS - 4);
+                mvprintw(y, 2, " > %2d. %.*s", idx + 1, COLS - 12, items[idx]);
+                attroff(focus);
+            } else {
+                mvprintw(y, 2, "   %2d. %.*s", idx + 1, COLS - 12, items[idx]);
+            }
         }
+        if (n > rows) {
+            int track_h = rows;
+            int thumb = (sel * track_h) / (n > 0 ? n : 1);
+            int vx = COLS - 2;
+            attron(ui_pair_attr(PAIR_ACCENT) | A_BOLD);
+            mvaddch(5 + thumb, vx, ACS_BLOCK);
+            attroff(ui_pair_attr(PAIR_ACCENT) | A_BOLD);
+            (void)track_h;
+        }
+        char foot[256];
         if (n > rows)
-            tui_footer("Up/Down: select   Enter: choose   Esc: cancel   (list scrolls)");
+            snprintf(foot, sizeof(foot),
+                     "Up/Down or j/k: select   Enter: choose   Esc: cancel   [%d/%d]",
+                     sel + 1, n);
         else
-            tui_footer("Up/Down or j/k: select   Enter: choose   Esc: cancel");
+            snprintf(foot, sizeof(foot),
+                     "Up/Down or j/k: select   Enter: choose   Esc: cancel   [%d/%d]",
+                     sel + 1, n);
+        tui_footer(foot);
         refresh();
         int ch = getch();
         if (ch == KEY_UP || ch == 'k') {
@@ -1546,6 +1782,12 @@ static int tui_menu(const char *title, const char *question,
             sel = 0;
         } else if (ch == KEY_END || ch == 'G') {
             sel = n - 1;
+        } else if (ch == KEY_PPAGE) {
+            sel -= rows;
+            if (sel < 0) sel = 0;
+        } else if (ch == KEY_NPAGE) {
+            sel += rows;
+            if (sel >= n) sel = n - 1;
         } else if (ch == '\n' || ch == '\r' || ch == KEY_ENTER) {
             return sel;
         } else if (ch == 27 || ch == 'q' || ch == 'Q') {
@@ -1598,10 +1840,28 @@ static uint64_t ui_mono_ms(void)
     return (uint64_t)ts.tv_sec * 1000ULL + (uint64_t)ts.tv_nsec / 1000000ULL;
 }
 
+static void tui_center(int row, const char *text, attr_t at)
+{
+    int len = (int)strlen(text);
+    int x = (COLS - len) / 2;
+    if (x < 2)
+        x = 2;
+    if (x + len > COLS - 2)
+        len = COLS - 2 - x;
+    if (len <= 0)
+        return;
+    if (at)
+        attron(at);
+    mvprintw(row, x, "%.*s", len, text);
+    if (at)
+        attroff(at);
+}
+
 static int tui_live_test(const dk_config_t *cfg)
 {
     if (tui_ensure_size() != 0)
         return -1;
+    ui_set_step(5, "Live test");
     dk_capture_t *cap = dk_capture_create(cfg->key_code);
     if (!cap) {
         ui_error_msg("Out of memory");
@@ -1630,6 +1890,7 @@ static int tui_live_test(const dk_config_t *cfg)
 
     uint64_t start = ui_mono_ms();
     uint64_t window_end = start + (uint64_t)cfg->window_ms;
+    const char *spinner = "|/-\\";
     for (;;) {
         if (tui_ensure_size() != 0) {
             pthread_join(th, NULL);
@@ -1640,34 +1901,108 @@ static int tui_live_test(const dk_config_t *cfg)
         int done = atomic_load(&job.done);
         erase();
         tui_header("Live tap test");
-        mvprintw(2, 2, "Phone: %s:%u   (window %u ms)", cfg->phone_ip,
-                 (unsigned)cfg->phone_port, (unsigned)cfg->window_ms);
-        attron(A_BOLD);
-        mvprintw(4, 2, "Tap Right Ctrl 4-5 times firmly on the desk (~200 ms apart).");
-        attroff(A_BOLD);
+        tui_draw_panel();
+
+        int inner_top = 3;
+        int inner_bottom = LINES - 3;
+        int mid = (inner_top + inner_bottom) / 2;
+        if (mid < inner_top + 7)
+            mid = inner_top + 7;
+        int row_phone = inner_top + 1;
+        int row_prompt = mid - 3;
+        int row_pulse = mid - 1;
+        int row_bar = mid + 1;
+        int row_wait = mid + 3;
+        if (row_wait > inner_bottom - 1)
+            row_wait = inner_bottom - 1;
+
+        char line[256];
+        attr_t accent = ui_pair_attr(PAIR_ACCENT) | A_BOLD;
+        attr_t ok_at = ui_pair_attr(PAIR_OK) | A_BOLD;
+        attr_t warn_at = ui_pair_attr(PAIR_WARN) | A_BOLD;
+
+        snprintf(line, sizeof(line),
+                 "Attempt %d  ·  Phone: %s:%u  ·  Window: %u ms  ·  Key: %u",
+                 g_ui.test_attempt > 0 ? g_ui.test_attempt : 1,
+                 cfg->phone_ip, (unsigned)cfg->phone_port,
+                 (unsigned)cfg->window_ms, (unsigned)cfg->key_code);
+        mvprintw(row_phone, 3, "%.*s", COLS - 20, line);
         if (now < window_end) {
+            attron(ok_at);
+            mvprintw(row_phone, COLS - 14, " CAPTURING ");
+            attroff(ok_at);
+        } else if (!done) {
+            attron(warn_at);
+            mvprintw(row_phone, COLS - 14, "  WAITING  ");
+            attroff(warn_at);
+        } else {
+            attron(ok_at);
+            mvprintw(row_phone, COLS - 14, "   DONE    ");
+            attroff(ok_at);
+        }
+
+        tui_center(row_prompt,
+                   "Tap Right Ctrl 4-5 times firmly on the desk (~200 ms apart)",
+                   A_BOLD);
+        if (now < window_end) {
+            static const char *pulse_frames[] = {
+                "(   TAP   )", "((  TAP  ))", "((( TAP )))", "((  TAP  ))",
+            };
+            int frame = (int)((now / 140) % 4);
+            tui_center(row_pulse, pulse_frames[frame], accent);
+
             uint64_t remain = window_end - now;
-            int barw = COLS - 24;
-            if (barw > 60)
-                barw = 60;
-            if (barw < 10)
-                barw = 10;
+            int barw = COLS - 28;
+            if (barw > 64)
+                barw = 64;
+            if (barw < 12)
+                barw = 12;
             uint64_t elapsed = now - start;
             int filled = (int)((elapsed * (uint64_t)barw) / cfg->window_ms);
             if (filled > barw)
                 filled = barw;
-            mvprintw(6, 2, "Capturing... %.1f s remaining", remain / 1000.0);
-            move(8, 2);
-            attron(ui_pair_attr(PAIR_OK));
-            for (int i = 0; i < barw; i++)
-                addch(i < filled ? '#' : '-');
-            attroff(ui_pair_attr(PAIR_OK));
-        } else if (!done) {
-            mvprintw(6, 2, "Capture window complete — waiting for phone response...");
+            int bx = (COLS - barw) / 2;
+            for (int i = 0; i < barw; i++) {
+                if (i < filled) {
+                    attron(ok_at);
+                    mvaddch(row_bar, bx + i, ACS_BLOCK);
+                    attroff(ok_at);
+                } else {
+                    attron(A_DIM);
+                    mvaddch(row_bar, bx + i, ACS_BULLET);
+                    attroff(A_DIM);
+                }
+            }
+            snprintf(line, sizeof(line), "%.1f s", remain / 1000.0);
+            attron(accent);
+            mvprintw(row_bar - 1, bx, "Capturing");
+            mvprintw(row_bar - 1, bx + barw - (int)strlen(line), "%s", line);
+            attroff(accent);
         } else {
-            mvprintw(6, 2, "Response received.");
+            tui_center(row_pulse, "Capture complete", ok_at);
+            int barw = COLS - 28;
+            if (barw > 64)
+                barw = 64;
+            if (barw < 12)
+                barw = 12;
+            int bx = (COLS - barw) / 2;
+            attron(ok_at);
+            for (int i = 0; i < barw; i++)
+                mvaddch(row_bar, bx + i, ACS_BLOCK);
+            attroff(ok_at);
+            if (!done) {
+                char wline[128];
+                snprintf(wline, sizeof(wline), "%c  Waiting for phone response...",
+                         spinner[(now / 120) % 4]);
+                tui_center(row_wait, wline, warn_at);
+            } else {
+                tui_center(row_wait, "Response received", ok_at);
+            }
         }
-        tui_footer("Please tap the configured key now; do not close this window");
+        tui_center(inner_bottom - 1,
+                   "Keep the phone flat on the desk and the app listening",
+                   A_DIM);
+        tui_footer("Live capture in progress — keys are being timed, please tap now");
         refresh();
         if (done)
             break;
@@ -1686,10 +2021,13 @@ static int tui_live_test(const dk_config_t *cfg)
         po += (size_t)snprintf(pho + po, sizeof(pho) - po, "%s%u",
                                i ? "," : "", job.res.phone_deltas[i]);
     snprintf(body, sizeof(body),
-             "Linux deltas: [%s]\nPhone deltas: [%s]\n%s\n%s\n",
-             lin, pho,
-             job.res.status == DK_OK ? "[OK]   PASS — would authenticate"
-                                     : "[FAIL] Proof not accepted",
+             "%s\nAttempt: %d\n\nLinux deltas: [%s]\nPhone deltas: [%s]\n"
+             "Linux taps: %zu   Phone events: %zu\n\n%s\n",
+             job.res.status == DK_OK
+                 ? "+ [OK] PASS — would authenticate"
+                 : "- [FAIL] Proof not accepted",
+             g_ui.test_attempt > 0 ? g_ui.test_attempt : 1,
+             lin, pho, job.res.linux_count, job.res.phone_count,
              job.res.detail);
     if (job.res.status != DK_OK && job.res.worst_diff_ms) {
         size_t l = strlen(body);
@@ -1697,12 +2035,11 @@ static int tui_live_test(const dk_config_t *cfg)
                  "Worst interval difference: %u ms (tolerance %u ms)\n",
                  job.res.worst_diff_ms, (unsigned)cfg->tolerance_ms);
     }
-    int interrupted = (job.rc != 0);
-    if (interrupted && job.res.status == DK_OK) {
-        tui_info("Live test result", "Internal session error.\n", "Enter: OK", 0);
+    if (job.rc != 0 && job.res.status == DK_OK) {
+        tui_info("Live test result", "- Internal session error.\n", "Enter: OK", 0);
         return -1;
     }
-    tui_info("Live test result", body, "Enter: continue", 0);
+    tui_info("Live test result", body, "Enter: choose next", 0);
     return job.res.status == DK_OK ? 0 : 1;
 }
 
@@ -1802,6 +2139,222 @@ static void tui_edit_options(dk_config_t *cfg)
 
 
 /* ------------------------------------------------------------------ */
+/* mDNS / DNS-SD discovery (via avahi-browse)                         */
+
+typedef struct {
+    char name[128];
+    char address[64];
+    uint16_t port;
+    char pub_b64[2048];
+    char model[64];
+    int is_ipv6;
+} dk_discovered_t;
+
+#define DK_MAX_DISCOVERED 16
+
+static int discover_phones(dk_discovered_t *out, size_t max, char *err,
+                           size_t errlen)
+{
+    if (err && errlen)
+        err[0] = '\0';
+    const char *cmd;
+    if (access("/usr/bin/timeout", X_OK) == 0 ||
+        access("/bin/timeout", X_OK) == 0) {
+        cmd = "timeout 3 avahi-browse -r -t -p _desknock._udp 2>/dev/null";
+    } else {
+        cmd = "avahi-browse -r -t -p _desknock._udp 2>/dev/null";
+    }
+    FILE *fp = popen(cmd, "r");
+    if (!fp) {
+        snprintf(err, errlen, "cannot run avahi-browse: %s", strerror(errno));
+        return -1;
+    }
+    size_t n = 0;
+    char *line = NULL;
+    size_t cap = 0;
+    ssize_t len;
+    while ((len = getline(&line, &cap, fp)) != -1) {
+        if (len < 2 || line[0] != '=' || line[1] != ';')
+            continue;
+        while (len > 0 && (line[len - 1] == '\n' || line[len - 1] == '\r'))
+            line[--len] = '\0';
+        char *fields[10];
+        int nf = 0;
+        fields[0] = line;
+        for (char *q = line; *q && nf < 9; q++) {
+            if (*q == ';') {
+                *q = '\0';
+                fields[++nf] = q + 1;
+            }
+        }
+        if (nf < 9)
+            continue;
+        if (strcmp(fields[4], "_desknock._udp") != 0)
+            continue;
+        uint32_t port = (uint32_t)strtoul(fields[8], NULL, 10);
+        if (port == 0 || port > 65535)
+            continue;
+        dk_discovered_t d;
+        memset(&d, 0, sizeof(d));
+        snprintf(d.name, sizeof(d.name), "%s", fields[3]);
+        snprintf(d.address, sizeof(d.address), "%s", fields[7]);
+        d.port = (uint16_t)port;
+        d.is_ipv6 = strcmp(fields[2], "IPv6") == 0;
+
+        const char *t = fields[9];
+        while ((t = strchr(t, '"')) != NULL) {
+            t++;
+            const char *e = strchr(t, '"');
+            if (!e)
+                break;
+            size_t tl = (size_t)(e - t);
+            if (tl >= 2047)
+                tl = 2047;
+            char kv[2048];
+            memcpy(kv, t, tl);
+            kv[tl] = '\0';
+            char *eq = strchr(kv, '=');
+            if (eq) {
+                *eq = '\0';
+                const char *v = eq + 1;
+                if (strcmp(kv, "pub") == 0 && v[0])
+                    snprintf(d.pub_b64, sizeof(d.pub_b64), "%s", v);
+                else if (strcmp(kv, "model") == 0 && v[0])
+                    snprintf(d.model, sizeof(d.model), "%s", v);
+            }
+            t = e + 1;
+        }
+        int dup = 0;
+        for (size_t i = 0; i < n; i++) {
+            if (out[i].port == d.port &&
+                strcmp(out[i].address, d.address) == 0 &&
+                strcmp(out[i].name, d.name) == 0) {
+                dup = 1;
+                break;
+            }
+        }
+        if (!dup && n < max)
+            out[n++] = d;
+    }
+    free(line);
+    int st = pclose(fp);
+    /* Prefer IPv4 when both families were reported for the same service. */
+    size_t w = 0;
+    for (size_t i = 0; i < n; i++) {
+        if (out[i].is_ipv6) {
+            int has_v4 = 0;
+            for (size_t j = 0; j < n; j++) {
+                if (!out[j].is_ipv6 &&
+                    strcmp(out[j].name, out[i].name) == 0) {
+                    has_v4 = 1;
+                    break;
+                }
+            }
+            if (has_v4)
+                continue;
+        }
+        out[w++] = out[i];
+    }
+    n = w;
+    if (n == 0) {
+        int code = WIFEXITED(st) ? WEXITSTATUS(st) : -1;
+        if (code == 127)
+            snprintf(err, errlen,
+                     "avahi-browse not installed (install avahi-utils or enter the phone IP manually)");
+        else
+            snprintf(err, errlen,
+                     "no DeskKnock phones found via mDNS (check the phone app is running its listener on the same Wi-Fi)");
+        return 0;
+    }
+    return (int)n;
+}
+
+/* TUI phone discovery. Returns 0 if a phone was selected, 1 for manual entry,
+ * -1 if cancelled. */
+static int tui_discover_phone(dk_config_t *cfg)
+{
+    if (tui_ensure_size() != 0)
+        return -1;
+    erase();
+    tui_header("Phone discovery");
+    tui_draw_panel();
+    tui_center(6, "Searching the local network for DeskKnock phones (mDNS)...",
+               A_BOLD);
+    tui_center(8, "This can take up to 3 seconds", A_DIM);
+    tui_footer("Searching via DNS-SD / _desknock._udp ...");
+    refresh();
+
+    dk_discovered_t found[DK_MAX_DISCOVERED];
+    char err[256] = { 0 };
+    int n = discover_phones(found, DK_MAX_DISCOVERED, err, sizeof(err));
+    if (n <= 0) {
+        char msg[768];
+        snprintf(msg, sizeof(msg),
+                 "No DeskKnock phone was discovered automatically.\n\n%s\n\n"
+                 "You can still enter the phone IP manually.",
+                 err[0] ? err : "No matching service found.");
+        ui_show_info("Phone discovery", msg, "Enter: continue", 0);
+        return 1;
+    }
+    char labels[DK_MAX_DISCOVERED][256];
+    const char *items[DK_MAX_DISCOVERED + 1];
+    for (int i = 0; i < n; i++) {
+        char extra[128] = "";
+        if (found[i].model[0] && found[i].pub_b64[0])
+            snprintf(extra, sizeof(extra), " — %s, key available",
+                     found[i].model);
+        else if (found[i].model[0])
+            snprintf(extra, sizeof(extra), " — %s", found[i].model);
+        else if (found[i].pub_b64[0])
+            snprintf(extra, sizeof(extra), " — key available");
+        snprintf(labels[i], sizeof(labels[i]), "%s — %s:%u%s",
+                 found[i].name, found[i].address, (unsigned)found[i].port,
+                 extra);
+        items[i] = labels[i];
+    }
+    items[n] = "Enter phone IP manually";
+    int sel = ui_menu("Phone discovery",
+                      "Select a DeskKnock phone on your network:", items,
+                      n + 1, 0);
+    if (sel < 0)
+        return -1;
+    if (sel == n)
+        return 1;
+    snprintf(cfg->phone_ip, sizeof(cfg->phone_ip), "%s", found[sel].address);
+    cfg->phone_port = found[sel].port;
+    if (found[sel].pub_b64[0]) {
+        cfg->public_key_file[0] = '\0';
+        snprintf(cfg->public_key_b64, sizeof(cfg->public_key_b64), "%s",
+                 found[sel].pub_b64);
+    }
+    return 0;
+}
+
+static int do_discover(void)
+{
+    dk_discovered_t found[DK_MAX_DISCOVERED];
+    char err[256] = { 0 };
+    int n = discover_phones(found, DK_MAX_DISCOVERED, err, sizeof(err));
+    if (n <= 0) {
+        fprintf(stderr, "%s\n",
+                err[0] ? err : "No DeskKnock phones found via mDNS.");
+        return 1;
+    }
+    printf("Discovered DeskKnock phones:\n");
+    for (int i = 0; i < n; i++) {
+        printf("  %d) %s — %s:%u", i + 1, found[i].name, found[i].address,
+               (unsigned)found[i].port);
+        if (found[i].model[0])
+            printf(" (%s)", found[i].model);
+        if (found[i].pub_b64[0])
+            printf(" [public key available]");
+        printf("\n");
+    }
+    return 0;
+}
+
+
+/* ------------------------------------------------------------------ */
 /* preflight output                                                   */
 
 static void build_preflight_text(sbuf_t *sb, const char *conf_path,
@@ -1881,6 +2434,8 @@ static void usage(FILE *f)
             "  --dry-run                Plan and print PAM preview without writing\n"
             "  --skip-test              Skip live tap test\n"
             "  --force                  Continue even if module is missing\n"
+            "  --discover               List DeskKnock phones found via mDNS and exit\n"
+            "  --no-discover            Skip automatic mDNS discovery in the wizard\n"
             "  --no-tui                 Force plain line-based UI even on a TTY\n"
             "  --help                   Show this help\n");
 }
@@ -2012,13 +2567,15 @@ static int do_test(const char *conf_path)
         }
     }
     dk_log_set_debug(cfg.debug);
+    ui_set_step(5, "Live test");
     return ui_run_live_test(&cfg) == 0 ? 0 : 1;
 }
 
 int main(int argc, char **argv)
 {
-    int mode_status = 0, mode_test = 0, mode_restore = 0;
+    int mode_status = 0, mode_test = 0, mode_restore = 0, mode_discover = 0;
     int yes = 0, dry_run = 0, skip_test = 0, force = 0, debug = 0;
+    int no_discover = 0;
     const char *conf_path = DK_DEFAULT_CONF;
     const char *pam_opt = NULL;
     const char *backup_root = SETUP_DEFAULT_BACKUP_DIR;
@@ -2049,6 +2606,10 @@ int main(int argc, char **argv)
             debug = 1;
         } else if (strcmp(a, "--no-tui") == 0) {
             g_ui.no_tui = 1;
+        } else if (strcmp(a, "--discover") == 0) {
+            mode_discover = 1;
+        } else if (strcmp(a, "--no-discover") == 0) {
+            no_discover = 1;
         } else if (strcmp(a, "--conf") == 0 && i + 1 < argc) {
             conf_path = argv[++i];
         } else if (strcmp(a, "--pam-auth") == 0 && i + 1 < argc) {
@@ -2085,10 +2646,13 @@ int main(int argc, char **argv)
         }
     }
 
-    if (mode_status + mode_test + (int)mode_restore > 1) {
-        fprintf(stderr, "Use only one of --status, --test, --restore\n");
+    if (mode_status + mode_test + (int)mode_restore + mode_discover > 1) {
+        fprintf(stderr,
+                "Use only one of --status, --test, --restore, --discover\n");
         return 2;
     }
+    if (mode_discover)
+        return do_discover();
     if (mode_restore) {
         char err[512] = { 0 };
         if (restore_backup_dir(backup_root, err, sizeof(err)) != 0) {
@@ -2125,6 +2689,7 @@ int main(int argc, char **argv)
     detect_pam_target(pam_opt, pam_path, sizeof(pam_path), &pam_found);
 
     int ndev = 0;
+    ui_set_step(1, "Preflight");
     sbuf_t pre = { 0 };
     build_preflight_text(&pre, conf_path, pam_path, pam_found, backup_root,
                          &cfg, mod_path, &ndev);
@@ -2140,19 +2705,31 @@ int main(int argc, char **argv)
     sb_free(&pre);
 
     if (!yes) {
+        ui_set_step(2, "Phone");
         char buf[2048];
-        for (;;) {
-            if (ui_input("Phone address", "Phone LAN IP", cfg.phone_ip,
-                         "Numeric IPv4 or IPv6 address of the phone.",
-                         buf, 64) != 0)
+        int have_phone = 0;
+        if (g_ui.active && !no_discover) {
+            int dr = tui_discover_phone(&cfg);
+            if (dr < 0)
                 return 1;
-            if (valid_numeric_ip(buf)) {
-                snprintf(cfg.phone_ip, sizeof(cfg.phone_ip), "%s", buf);
-                break;
+            if (dr == 0)
+                have_phone = 1;
+        }
+        if (!have_phone) {
+            for (;;) {
+                if (ui_input("Phone address", "Phone LAN IP", cfg.phone_ip,
+                             "Numeric IPv4 or IPv6 address of the phone.",
+                             buf, 64) != 0)
+                    return 1;
+                if (valid_numeric_ip(buf)) {
+                    snprintf(cfg.phone_ip, sizeof(cfg.phone_ip), "%s", buf);
+                    break;
+                }
+                ui_error_msg("Enter a numeric IPv4 or IPv6 address.");
             }
-            ui_error_msg("Enter a numeric IPv4 or IPv6 address.");
         }
 
+        ui_set_step(3, "Key");
         int have_key = cfg.public_key_b64[0] || cfg.public_key_file[0];
         if (!g_ui.active)
             printf("\nPublic key: paste public_key_b64 or a PEM file path%s.\n",
@@ -2198,6 +2775,7 @@ int main(int argc, char **argv)
             ui_error_msg("Key rejected: %s", oerr);
         }
 
+        ui_set_step(4, "Options");
         if (g_ui.active) {
             tui_edit_options(&cfg);
             dk_log_set_debug(cfg.debug);
@@ -2264,6 +2842,7 @@ int main(int argc, char **argv)
         return 1;
     }
 
+    ui_set_step(4, "Summary");
     sbuf_t summary = { 0 };
     sb_appendf(&summary, "Phone:   %s:%u\n", cfg.phone_ip,
                (unsigned)cfg.phone_port);
@@ -2283,8 +2862,10 @@ int main(int argc, char **argv)
     }
     sb_free(&summary);
 
+    ui_set_step(5, "Live test");
     if (!skip_test) {
         if (yes) {
+            ui_set_test_attempt(1);
             if (ui_run_live_test(&cfg) != 0) {
                 ui_error_msg("Live test failed.");
                 return 1;
@@ -2293,39 +2874,75 @@ int main(int argc, char **argv)
             int do_t = ui_yesno("Live tap test", "Run live tap test now?", 1);
             if (do_t < 0)
                 return 1;
+            int attempt = 1;
             while (do_t) {
-                if (ui_run_live_test(&cfg) == 0)
-                    break;
-                const char *items[] = {
-                    "Retry test",
-                    "Adjust tolerance_ms",
-                    "Skip test",
-                    "Cancel",
-                };
-                int sel = ui_menu("Live test failed",
-                                  "What would you like to do?", items, 4, 0);
-                if (sel < 0)
-                    sel = 3;
-                if (sel == 0)
-                    continue;
-                if (sel == 1) {
-                    char def[32];
-                    char buf[32];
-                    snprintf(def, sizeof(def), "%u",
-                             (unsigned)cfg.tolerance_ms);
-                    if (ui_input("Tolerance", "tolerance_ms", def,
-                                 "Inclusive maximum difference per tap interval (0..1000 ms).",
-                                 buf, sizeof(buf)) == 0 &&
-                        dk_config_set_option(&cfg, "tolerance_ms", buf, oerr,
-                                             sizeof(oerr)) != 0)
-                        ui_error_msg("Invalid tolerance: %s", oerr);
-                    continue;
+                ui_set_test_attempt(attempt);
+                int rc = ui_run_live_test(&cfg);
+                attempt++;
+                if (rc == 0) {
+                    const char *items[] = {
+                        "Test again (practice)",
+                        "Continue to PAM setup",
+                        "Adjust tolerance_ms",
+                        "Cancel",
+                    };
+                    int sel = ui_menu("Live test passed — keep practicing?",
+                                      "What would you like to do next?",
+                                      items, 4, 0);
+                    if (sel < 0)
+                        sel = 3;
+                    if (sel == 0)
+                        continue;
+                    if (sel == 1)
+                        break;
+                    if (sel == 2) {
+                        char def[32];
+                        char buf[32];
+                        snprintf(def, sizeof(def), "%u",
+                                 (unsigned)cfg.tolerance_ms);
+                        if (ui_input("Tolerance", "tolerance_ms", def,
+                                     "Inclusive maximum difference per tap interval (0..1000 ms).",
+                                     buf, sizeof(buf)) == 0 &&
+                            dk_config_set_option(&cfg, "tolerance_ms", buf,
+                                                 oerr, sizeof(oerr)) != 0)
+                            ui_error_msg("Invalid tolerance: %s", oerr);
+                        continue;
+                    }
+                    ui_show_info("Cancelled", "Nothing written.\n",
+                                 "Enter: exit", 0);
+                    return 1;
+                } else {
+                    const char *items[] = {
+                        "Retry test",
+                        "Adjust tolerance_ms",
+                        "Continue without a passing test",
+                        "Cancel",
+                    };
+                    int sel = ui_menu("Live test failed",
+                                      "What would you like to do?", items, 4, 0);
+                    if (sel < 0)
+                        sel = 3;
+                    if (sel == 0)
+                        continue;
+                    if (sel == 1) {
+                        char def[32];
+                        char buf[32];
+                        snprintf(def, sizeof(def), "%u",
+                                 (unsigned)cfg.tolerance_ms);
+                        if (ui_input("Tolerance", "tolerance_ms", def,
+                                     "Inclusive maximum difference per tap interval (0..1000 ms).",
+                                     buf, sizeof(buf)) == 0 &&
+                            dk_config_set_option(&cfg, "tolerance_ms", buf,
+                                                 oerr, sizeof(oerr)) != 0)
+                            ui_error_msg("Invalid tolerance: %s", oerr);
+                        continue;
+                    }
+                    if (sel == 2)
+                        break;
+                    ui_show_info("Cancelled", "Nothing written.\n",
+                                 "Enter: exit", 0);
+                    return 1;
                 }
-                if (sel == 2)
-                    break;
-                ui_show_info("Cancelled", "Nothing written.\n",
-                             "Enter: exit", 0);
-                return 1;
             }
         }
     }
@@ -2346,6 +2963,7 @@ int main(int argc, char **argv)
         return 1;
     }
 
+    ui_set_step(6, "PAM");
     sbuf_t plan_text = { 0 };
     sb_appendf(&plan_text, "Target: %s%s\n", plan.target_path,
                strcmp(plan.target_path, plan.display_path) != 0
@@ -2479,6 +3097,7 @@ int main(int argc, char **argv)
             printf("PAM already configured; left unchanged.\n");
     }
 
+    ui_set_step(7, "Done");
     sbuf_t done = { 0 };
     sb_appendf(&done, "Config: %s (mode 0640)\n", conf_path);
     sb_appendf(&done, "PAM: %s\n",

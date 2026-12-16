@@ -60,6 +60,29 @@ same nonce as the same attempt:
 
 The response is typically ~210–260 bytes, well below the 1400-byte limit.
 
+## 2a. LAN discovery (mDNS / DNS-SD, optional convenience)
+
+The Android app advertises its listener via DNS-SD so a new Linux machine can
+find it without manually typing the IP:
+
+- Service type: `_desknock._udp`
+- Instance name: `DeskKnock` (Android may append a suffix on conflict)
+- Port: the listener UDP port (`47653` by default)
+- TXT records:
+  - `v=1` — discovery record version
+  - `pub=<base64 SPKI DER>` — the same public key pinned by Linux
+  - `model=<device model>` — informational label
+
+`desknock-setup` discovers these with `avahi-browse -r -t -p _desknock._udp`,
+prefers IPv4 when both families are advertised, deduplicates results, and lets
+the user pick a phone; selecting it fills in `phone_ip`, `phone_port`, and
+`public_key_b64`. DNS-SD is **not** part of authentication and is not signed:
+a LAN attacker could advertise a different phone/key, so Linux pins the key in
+`/etc/pam_desknock.conf` after the user confirms the device. Manual IP/key
+entry and `--discover` (plain listing) are also available when Avahi is not
+installed. If the Android key is regenerated, restart the listener to update
+the advertisement.
+
 ## 3. Error (Android → Linux)
 
 The phone may answer a valid challenge without a signature when it cannot

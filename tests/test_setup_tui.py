@@ -55,21 +55,26 @@ def finish(p, master, timeout=5.0):
     p.kill()
     raise AssertionError("process did not exit")
 
+PAM_FIXTURE = ("#%PAM-1.0\n\n"
+               "auth required pam_faillock.so preauth\n"
+               "-auth [success=2 default=ignore] pam_systemd_home.so\n"
+               "auth [success=1 default=bad] pam_unix.so try_first_pass nullok\n"
+               "auth [default=die] pam_faillock.so authfail\n"
+               "auth optional pam_permit.so\n"
+               "auth required pam_env.so\n"
+               "auth required pam_faillock.so authsucc\n")
+
+def write_pam_fixture(path):
+    with open(path, "w") as f:
+        f.write(PAM_FIXTURE)
+
 def main():
     tmp = tempfile.mkdtemp(prefix="dk-tui-")
     try:
         pam = os.path.join(tmp, "system-auth")
         conf = os.path.join(tmp, "pam_desknock.conf")
         backups = os.path.join(tmp, "backups")
-        with open(pam, "w") as f:
-            f.write("#%PAM-1.0\n\n"
-                    "auth required pam_faillock.so preauth\n"
-                    "-auth [success=2 default=ignore] pam_systemd_home.so\n"
-                    "auth [success=1 default=bad] pam_unix.so try_first_pass nullok\n"
-                    "auth [default=die] pam_faillock.so authfail\n"
-                    "auth optional pam_permit.so\n"
-                    "auth required pam_env.so\n"
-                    "auth required pam_faillock.so authsucc\n")
+        write_pam_fixture(pam)
 
         # 1) TUI --status screen + Enter exit
         p, m = make_pty_proc([BIN, "--status", "--conf", conf, "--pam-auth", pam,
@@ -81,7 +86,7 @@ def main():
         print("ok: TUI status")
 
         # 2) TUI preflight quit with q
-        p, m = make_pty_proc([BIN, "--conf", conf, "--pam-auth", pam,
+        p, m = make_pty_proc([BIN, "--no-discover", "--conf", conf, "--pam-auth", pam,
                               "--backup-dir", backups, "--force", "--skip-test"])
         read_until(m, "Preflight")
         send(m, "q")
@@ -90,7 +95,7 @@ def main():
 
         # 3) Full TUI wizard through apply
         assert PUB, "DK_TEST_PUB not set"
-        p, m = make_pty_proc([BIN, "--conf", conf, "--pam-auth", pam,
+        p, m = make_pty_proc([BIN, "--no-discover", "--conf", conf, "--pam-auth", pam,
                               "--backup-dir", backups, "--force", "--skip-test"])
         read_until(m, "Preflight")
         send(m, "\r")
@@ -119,7 +124,52 @@ def main():
         assert "pam_desknock.so" in ptxt
         print("ok: TUI wizard apply")
 
-        # 4) --no-tui forces plain output even on a pty
+        # 4) TUI discovery picks phone + key from fake avahi-browse output
+        fakepam = os.path.join(tmp, "mdns-auth")
+        fakeconf = os.path.join(tmp, "mdns.conf")
+        fakebk = os.path.join(tmp, "mdns-backups")
+        write_pam_fixture(fakepam)
+        fakebin = os.path.join(tmp, "bin")
+        os.makedirs(fakebin, exist_ok=True)
+        fake_avahi = os.path.join(fakebin, "avahi-browse")
+        with open(fake_avahi, "w") as f:
+            f.write("#!/bin/sh\n"
+                    "cat <<'EOP'\n"
+                    "=;eth0;IPv4;DeskKnock;_desknock._udp;local;android.local;192.168.178.176;47653;\"v=1\" \"pub=" + PUB + "\" \"model=23117RA68G\"\n"
+                    "=;eth0;IPv6;DeskKnock;_desknock._udp;local;android.local;fe80::1;47653;\"v=1\" \"pub=" + PUB + "\" \"model=23117RA68G\"\n"
+                    "EOP\n")
+        os.chmod(fake_avahi, 0o755)
+        env_extra = {"PATH": fakebin + ":" + os.environ.get("PATH", "")}
+        p, m = make_pty_proc([BIN, "--conf", fakeconf, "--pam-auth", fakepam,
+                              "--backup-dir", fakebk, "--force", "--skip-test"],
+                             env_extra)
+        read_until(m, "Preflight")
+        send(m, "\r")
+        read_until(m, "Enter phone IP manually")
+        send(m, "\r")  # first item: discovered phone
+        read_until(m, "PEM file path")
+        send(m, "\r")  # keep discovered public key
+        read_until(m, "field to edit")
+        send(m, "G")
+        send(m, "\r")
+        read_until(m, "Tuning:")
+        send(m, "\r")
+        read_until(m, "auth block changes")
+        send(m, "\r")
+        read_until(m, "configuration and PAM changes")
+        send(m, "y")
+        read_until(m, "Rollback:")
+        send(m, "\r")
+        assert finish(p, m) == 0
+        with open(fakeconf) as f:
+            cfgtext = f.read()
+        assert "phone_ip = 192.168.178.176" in cfgtext
+        assert "public_key_b64 = " + PUB in cfgtext
+        with open(fakepam) as f:
+            assert "pam_desknock.so" in f.read()
+        print("ok: TUI mDNS discovery picker")
+
+        # 5) --no-tui forces plain output even on a pty
         p, m = make_pty_proc([BIN, "--no-tui", "--status", "--conf", conf,
                               "--pam-auth", pam, "--backup-dir", backups])
         out = read_until(m, "Module:")
