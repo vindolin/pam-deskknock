@@ -199,6 +199,7 @@ int dk_session_run_ex(const dk_config_t *cfg, dk_capture_t *cap,
            cfg->phone_ip, cfg->phone_port, cfg->window_ms);
 
     uint32_t last_progress_sec = 0;
+    int progress_end_sent = 0;
     if (progress)
         progress(user, 0, cfg->window_ms);
 
@@ -381,6 +382,11 @@ int dk_session_run_ex(const dk_config_t *cfg, dk_capture_t *cap,
             }
         }
 
+        if (progress && !progress_end_sent && now >= capture_end &&
+            (uint64_t)last_progress_sec * 1000ULL < cfg->window_ms) {
+            progress(user, cfg->window_ms, cfg->window_ms);
+            progress_end_sent = 1;
+        }
         if (got_response)
             break;
         if (mono_ms() >= deadline) {

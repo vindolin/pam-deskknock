@@ -50,7 +50,8 @@ int dk_session_run(const dk_config_t *cfg, dk_capture_t *cap,
 typedef void (*dk_progress_fn)(void *user, uint32_t elapsed_ms,
                                uint32_t window_ms);
 /* Same as dk_session_run, with an optional progress callback invoked at
- * elapsed 0 and at each whole second boundary inside the capture window. */
+ * elapsed 0, at each whole second boundary inside the capture window, and
+ * once with elapsed == window_ms when the capture window ends. */
 int dk_session_run_ex(const dk_config_t *cfg, dk_capture_t *cap,
                       dk_session_result_t *res, int debug,
                       dk_progress_fn progress, void *user);
