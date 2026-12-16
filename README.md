@@ -10,10 +10,10 @@ hardware-backed Android Keystore key.
 - **Linux** passively reads exact keydown timestamps from `/dev/input/event*`
   via `evdev` (never grabbing the device, so normal typing and the lockscreen
   are unaffected).
-- **Android** receives a UDP challenge, samples
-  `Sensor.TYPE_LINEAR_ACCELERATION` at `SENSOR_DELAY_FASTEST` for the capture
-  window, detects Z-axis taps with a rolling noise floor and 80 ms refractory
-  debounce, and returns the relative tap deltas signed with ECDSA P-256.
+- **Android** receives a UDP challenge, samples the hardware accelerometer
+  at 400 Hz for the capture window, detects desk impacts with a gravity-removed
+  high-pass and non-maximum-suppression onset detector, and returns relative
+  tap deltas signed with ECDSA P-256.
 - **Linux** verifies the pinned public key, the one-time nonce, at least 4
   taps, exact tap count, and every relative interval within ±15 ms. On any
   failure it returns `PAM_AUTH_ERR` or `PAM_IGNORE` so PAM falls through to
@@ -21,6 +21,10 @@ hardware-backed Android Keystore key.
 
 The full wire format and signing rules are in
 [`docs/protocol.md`](docs/protocol.md).
+
+<p align="center">
+  <img src="docs/screenshot.png" alt="DeskKnock Android app" width="320">
+</p>
 
 ## Authentication flow
 
