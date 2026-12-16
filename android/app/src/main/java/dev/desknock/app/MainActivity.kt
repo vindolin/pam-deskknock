@@ -14,7 +14,10 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.text.SpannableString
+import android.text.Spanned
 import android.text.TextUtils
+import android.text.style.ForegroundColorSpan
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
@@ -93,7 +96,7 @@ class MainActivity : Activity() {
             LinearLayout.LayoutParams.WRAP_CONTENT,
         ))
         root.addView(TextView(this).apply {
-            text = "Unlock your Linux desktop by tapping a key on the desk while this phone senses the vibration."
+            text = "Unlock your Linux desktop by tapping a key on your keyboard while a phone senses the vibration."
             setPixelFontSize(9f)
             typeface = pixelFont
             setPadding(0, dp(4), 0, dp(16))
@@ -270,14 +273,22 @@ class MainActivity : Activity() {
         } else {
             ips.joinToString(", ")
         }
-        val serviceText = if (DeskKnockService.running) {
-            "running — ${DeskKnockService.lastStatus}"
-        } else {
-            "stopped"
-        }
         val running = DeskKnockService.running
-        infoView.text = "Phone LAN IP: $ipText\nUDP port: ${Protocol.DEFAULT_PORT}\nService: $serviceText"
+        val activity = DeskKnockService.lastStatus
+        val info = "Phone LAN IP: $ipText\nUDP port: ${Protocol.DEFAULT_PORT}\nService: $activity"
+        val spannable = SpannableString(info)
+        val accent = Color.parseColor(if (running) "#00A000" else "#D00000")
+        Regex("\\d+(?:\\.\\d+)*|Listening|Stopped").findAll(info).forEach { match ->
+            spannable.setSpan(
+                ForegroundColorSpan(accent),
+                match.range.first,
+                match.range.last + 1,
+                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+            )
+        }
+        infoView.text = spannable
         statusView.text = if (running) "Listening" else "Stopped"
+        statusView.setTextColor(accent)
         applyListenerButtonState(running)
     }
 
@@ -330,25 +341,48 @@ class MainActivity : Activity() {
     }
 
     private fun localIpv4Addresses(): List<String> {
-        val result = ArrayList<String>()
+        data class Found(val priority: Int, val address: String)
+
+        val found = ArrayList<Found>()
         try {
-            val interfaces = NetworkInterface.getNetworkInterfaces() ?: return result
+            val interfaces = NetworkInterface.getNetworkInterfaces() ?: return emptyList()
             while (interfaces.hasMoreElements()) {
                 val iface = interfaces.nextElement()
                 if (!iface.isUp || iface.isLoopback) continue
+                val name = iface.name.lowercase()
+                // Ignore cellular, VPN, tunnel and virtual interfaces; only
+                // Wi-Fi/LAN addresses are reachable from the Linux PC.
+                if (name.startsWith("ccmni") || name.startsWith("v4-ccmni") ||
+                    name.startsWith("rmnet") || name.startsWith("pdp") ||
+                    name.startsWith("wwan") || name.startsWith("tun") ||
+                    name.startsWith("ppp") || name.startsWith("dummy") ||
+                    name.startsWith("sit") || name.startsWith("ip6tnl") ||
+                    name.startsWith("gre")
+                ) {
+                    continue
+                }
+                val priority = when {
+                    name.startsWith("wlan") || name.startsWith("swlan") -> 0
+                    name.startsWith("eth") || name.startsWith("en") ||
+                        name.startsWith("usb") || name.startsWith("rndis") -> 1
+                    else -> 2
+                }
                 val addrs = iface.inetAddresses
                 while (addrs.hasMoreElements()) {
                     val addr = addrs.nextElement()
-                    if (addr is Inet4Address && !addr.isLoopbackAddress && !addr.isLinkLocalAddress) {
+                    if (addr is Inet4Address &&
+                        !addr.isLoopbackAddress &&
+                        !addr.isLinkLocalAddress
+                    ) {
                         val host = addr.hostAddress
-                        if (host != null) result.add(host)
+                        if (host != null) found.add(Found(priority, host))
                     }
                 }
             }
         } catch (_: Exception) {
         }
-        result.sort()
-        return result
+        return found.sortedWith(compareBy<Found> { it.priority }.thenBy { it.address })
+            .map { it.address }
     }
 
     private fun copyToClipboard(label: String, text: String) {
