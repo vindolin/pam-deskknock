@@ -1,5 +1,5 @@
 #include "test_util.h"
-#include "desknock/json.h"
+#include "deskknock/json.h"
 
 #include <stdlib.h>
 #include <string.h>

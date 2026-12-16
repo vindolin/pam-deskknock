@@ -1,7 +1,7 @@
-#include "desknock/protocol.h"
+#include "deskknock/protocol.h"
 
-#include "desknock/base64.h"
-#include "desknock/json.h"
+#include "deskknock/base64.h"
+#include "deskknock/json.h"
 
 #include <inttypes.h>
 #include <stdio.h>

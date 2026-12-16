@@ -17,8 +17,8 @@ BUILD := build
 LIB_SRCS := src/base64.c src/json.c src/log.c src/protocol.c src/config.c \
             src/crypto.c src/capture.c src/session.c
 LIB_OBJS := $(LIB_SRCS:src/%.c=$(BUILD)/%.o)
-PAM_OBJ := $(BUILD)/pam_desknock.o
-TOOLS := $(BUILD)/desknock-keygen $(BUILD)/desknock-sim-phone $(BUILD)/desknock-auth $(BUILD)/desknock-setup
+PAM_OBJ := $(BUILD)/pam_deskknock.o
+TOOLS := $(BUILD)/deskknock-keygen $(BUILD)/deskknock-sim-phone $(BUILD)/deskknock-auth $(BUILD)/deskknock-setup
 TEST_NAMES := test_json test_base64 test_protocol test_config test_crypto \
               test_capture test_session test_pam_load
 TEST_BINS := $(addprefix $(BUILD)/,$(TEST_NAMES))
@@ -30,7 +30,7 @@ DESTDIR ?=
 
 .PHONY: all test clean install uninstall
 
-all: $(BUILD)/libdesknock.a $(BUILD)/pam_desknock.so $(TOOLS)
+all: $(BUILD)/libdeskknock.a $(BUILD)/pam_deskknock.so $(TOOLS)
 
 $(BUILD):
 	mkdir -p $(BUILD)
@@ -38,48 +38,48 @@ $(BUILD):
 $(BUILD)/%.o: src/%.c | $(BUILD)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) $(HARDENING) -fPIC -fvisibility=hidden -MMD -MP -c $< -o $@
 
-$(PAM_OBJ): src/pam_desknock.c | $(BUILD)
+$(PAM_OBJ): src/pam_deskknock.c | $(BUILD)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) $(HARDENING) -fPIC -fvisibility=hidden -MMD -MP -c $< -o $@
 
-$(BUILD)/libdesknock.a: $(LIB_OBJS)
+$(BUILD)/libdeskknock.a: $(LIB_OBJS)
 	$(AR) rcs $@ $^
 
-$(BUILD)/pam_desknock.so: $(PAM_OBJ) $(BUILD)/libdesknock.a
-	$(CC) -shared $(LDFLAGS_HARDENING) -o $@ $(PAM_OBJ) $(BUILD)/libdesknock.a $(CRYPTO_LIBS) -lpam
+$(BUILD)/pam_deskknock.so: $(PAM_OBJ) $(BUILD)/libdeskknock.a
+	$(CC) -shared $(LDFLAGS_HARDENING) -o $@ $(PAM_OBJ) $(BUILD)/libdeskknock.a $(CRYPTO_LIBS) -lpam
 
-$(BUILD)/desknock-keygen: tools/desknock_keygen.c $(BUILD)/libdesknock.a | $(BUILD)
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) $(HARDENING) -fPIE -pie $(LDFLAGS_HARDENING) -o $@ $< $(BUILD)/libdesknock.a $(CRYPTO_LIBS)
+$(BUILD)/deskknock-keygen: tools/deskknock_keygen.c $(BUILD)/libdeskknock.a | $(BUILD)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) $(HARDENING) -fPIE -pie $(LDFLAGS_HARDENING) -o $@ $< $(BUILD)/libdeskknock.a $(CRYPTO_LIBS)
 
-$(BUILD)/desknock-sim-phone: tools/desknock_sim_phone.c $(BUILD)/libdesknock.a | $(BUILD)
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) $(HARDENING) -fPIE -pie $(LDFLAGS_HARDENING) -o $@ $< $(BUILD)/libdesknock.a $(CRYPTO_LIBS)
+$(BUILD)/deskknock-sim-phone: tools/deskknock_sim_phone.c $(BUILD)/libdeskknock.a | $(BUILD)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) $(HARDENING) -fPIE -pie $(LDFLAGS_HARDENING) -o $@ $< $(BUILD)/libdeskknock.a $(CRYPTO_LIBS)
 
-$(BUILD)/desknock-auth: tools/desknock_auth.c $(BUILD)/libdesknock.a | $(BUILD)
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) $(HARDENING) -fPIE -pie $(LDFLAGS_HARDENING) -o $@ $< $(BUILD)/libdesknock.a $(CRYPTO_LIBS)
+$(BUILD)/deskknock-auth: tools/deskknock_auth.c $(BUILD)/libdeskknock.a | $(BUILD)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) $(HARDENING) -fPIE -pie $(LDFLAGS_HARDENING) -o $@ $< $(BUILD)/libdeskknock.a $(CRYPTO_LIBS)
 
-$(BUILD)/desknock-setup: tools/desknock_setup.c $(BUILD)/libdesknock.a | $(BUILD)
-	$(CC) $(CPPFLAGS) $(NCURSES_CFLAGS) $(CFLAGS) $(WARNINGS) $(HARDENING) -fPIE -pie $(LDFLAGS_HARDENING) -o $@ $< $(BUILD)/libdesknock.a $(CRYPTO_LIBS) $(NCURSES_LIBS) -lpthread
+$(BUILD)/deskknock-setup: tools/deskknock_setup.c $(BUILD)/libdeskknock.a | $(BUILD)
+	$(CC) $(CPPFLAGS) $(NCURSES_CFLAGS) $(CFLAGS) $(WARNINGS) $(HARDENING) -fPIE -pie $(LDFLAGS_HARDENING) -o $@ $< $(BUILD)/libdeskknock.a $(CRYPTO_LIBS) $(NCURSES_LIBS) -lpthread
 
-$(BUILD)/test_%: tests/test_%.c $(BUILD)/libdesknock.a tests/test_util.h | $(BUILD)
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) $(HARDENING) -fPIE -pie $(LDFLAGS_HARDENING) -o $@ $< $(BUILD)/libdesknock.a $(CRYPTO_LIBS) -lpthread -ldl
+$(BUILD)/test_%: tests/test_%.c $(BUILD)/libdeskknock.a tests/test_util.h | $(BUILD)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) $(HARDENING) -fPIE -pie $(LDFLAGS_HARDENING) -o $@ $< $(BUILD)/libdeskknock.a $(CRYPTO_LIBS) -lpthread -ldl
 
-test: $(TEST_BINS) $(TOOLS)
+test: $(TEST_BINS) $(TOOLS) $(BUILD)/pam_deskknock.so
 	@set -e; for t in $(TEST_BINS); do echo "== $$t"; $$t; done
 	@echo "== tests/test_setup.sh"; ./tests/test_setup.sh
 
 install: all
 	install -d $(DESTDIR)$(PAM_MODDIR) $(DESTDIR)$(BINDIR) $(DESTDIR)$(SYSCONFDIR)
-	install -m 0755 $(BUILD)/pam_desknock.so $(DESTDIR)$(PAM_MODDIR)/pam_desknock.so
+	install -m 0755 $(BUILD)/pam_deskknock.so $(DESTDIR)$(PAM_MODDIR)/pam_deskknock.so
 	install -m 0755 $(TOOLS) $(DESTDIR)$(BINDIR)/
-	@if [ ! -e $(DESTDIR)$(SYSCONFDIR)/pam_desknock.conf ]; then \
-		install -m 0640 etc/pam_desknock.conf.example $(DESTDIR)$(SYSCONFDIR)/pam_desknock.conf; \
-		echo "Installed $(DESTDIR)$(SYSCONFDIR)/pam_desknock.conf (edit it!)"; \
+	@if [ ! -e $(DESTDIR)$(SYSCONFDIR)/pam_deskknock.conf ]; then \
+		install -m 0640 etc/pam_deskknock.conf.example $(DESTDIR)$(SYSCONFDIR)/pam_deskknock.conf; \
+		echo "Installed $(DESTDIR)$(SYSCONFDIR)/pam_deskknock.conf (edit it!)"; \
 	else \
-		echo "Keeping existing $(DESTDIR)$(SYSCONFDIR)/pam_desknock.conf"; \
+		echo "Keeping existing $(DESTDIR)$(SYSCONFDIR)/pam_deskknock.conf"; \
 	fi
 
 uninstall:
-	rm -f $(DESTDIR)$(PAM_MODDIR)/pam_desknock.so
-	rm -f $(DESTDIR)$(BINDIR)/desknock-keygen $(DESTDIR)$(BINDIR)/desknock-sim-phone $(DESTDIR)$(BINDIR)/desknock-auth $(DESTDIR)$(BINDIR)/desknock-setup
+	rm -f $(DESTDIR)$(PAM_MODDIR)/pam_deskknock.so
+	rm -f $(DESTDIR)$(BINDIR)/deskknock-keygen $(DESTDIR)$(BINDIR)/deskknock-sim-phone $(DESTDIR)$(BINDIR)/deskknock-auth $(DESTDIR)$(BINDIR)/deskknock-setup
 
 clean:
 	rm -rf $(BUILD)

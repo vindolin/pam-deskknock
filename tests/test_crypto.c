@@ -1,7 +1,7 @@
 #include "test_util.h"
-#include "desknock/crypto.h"
-#include "desknock/base64.h"
-#include "desknock/protocol.h"
+#include "deskknock/crypto.h"
+#include "deskknock/base64.h"
+#include "deskknock/protocol.h"
 
 #include <openssl/evp.h>
 #include <stdio.h>
@@ -24,7 +24,7 @@ int main(void)
     if (!k1 || !k2)
         return 1;
 
-    const uint8_t msg[] = "pam_desknock test message";
+    const uint8_t msg[] = "pam_deskknock test message";
     uint8_t sig[DK_MAX_SIG_LEN];
     size_t siglen = 0;
     CHECK(dk_ecdsa_sign(k1, msg, sizeof(msg) - 1, sig, sizeof(sig), &siglen,
@@ -68,12 +68,12 @@ int main(void)
     CHECK(loaded == NULL);
 
     /* PEM file IO and private key permissions. */
-    char priv_path[] = "/tmp/desknock_priv_XXXXXX";
+    char priv_path[] = "/tmp/deskknock_priv_XXXXXX";
     int fd = mkstemp(priv_path);
     CHECK(fd >= 0);
     if (fd >= 0)
         close(fd);
-    char pub_path[] = "/tmp/desknock_pub_XXXXXX";
+    char pub_path[] = "/tmp/deskknock_pub_XXXXXX";
     fd = mkstemp(pub_path);
     CHECK(fd >= 0);
     if (fd >= 0)
@@ -98,7 +98,7 @@ int main(void)
     unlink(pub_path);
 
     /* Untrusted public key files (writable or symlinked) are rejected. */
-    char pub2[] = "/tmp/desknock_pub2_XXXXXX";
+    char pub2[] = "/tmp/deskknock_pub2_XXXXXX";
     fd = mkstemp(pub2);
     CHECK(fd >= 0);
     if (fd >= 0)
@@ -107,7 +107,7 @@ int main(void)
     CHECK(chmod(pub2, 0666) == 0);
     CHECK(dk_pubkey_load_pem_file(pub2, &pemkey, err, sizeof(err)) != 0);
     CHECK(chmod(pub2, 0644) == 0);
-    char pub_link[] = "/tmp/desknock_pub_link_XXXXXX";
+    char pub_link[] = "/tmp/deskknock_pub_link_XXXXXX";
     fd = mkstemp(pub_link);
     CHECK(fd >= 0);
     if (fd >= 0)
@@ -119,12 +119,12 @@ int main(void)
     unlink(pub2);
 
     /* Writing over a symlink must replace the link, not follow it. */
-    char target_path[] = "/tmp/desknock_target_XXXXXX";
+    char target_path[] = "/tmp/deskknock_target_XXXXXX";
     int tfd = mkstemp(target_path);
     CHECK(tfd >= 0);
     if (tfd >= 0)
         close(tfd);
-    char link_path[] = "/tmp/desknock_link_XXXXXX";
+    char link_path[] = "/tmp/deskknock_link_XXXXXX";
     int lfd = mkstemp(link_path);
     CHECK(lfd >= 0);
     if (lfd >= 0)
@@ -152,7 +152,7 @@ int main(void)
         CHECK(dk_pubkey_load_spki_b64(p384_b64, &loaded, err,
                                       sizeof(err)) != 0);
         CHECK(loaded == NULL);
-        char tmpl[] = "/tmp/desknock_p384_XXXXXX";
+        char tmpl[] = "/tmp/deskknock_p384_XXXXXX";
         int pfd = mkstemp(tmpl);
         if (pfd >= 0)
             close(pfd);

@@ -1,4 +1,4 @@
-#include "desknock/config.h"
+#include "deskknock/config.h"
 
 #include <arpa/inet.h>
 #include <ctype.h>

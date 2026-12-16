@@ -1,4 +1,4 @@
-#include "desknock/json.h"
+#include "deskknock/json.h"
 
 #include <ctype.h>
 #include <errno.h>

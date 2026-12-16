@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""PTY smoke tests for the ncurses desknock-setup UI."""
+"""PTY smoke tests for the ncurses deskknock-setup UI."""
 import fcntl, os, pty, select, shutil, struct, subprocess, sys, tempfile, termios, time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-BIN = os.path.join(ROOT, "build", "desknock-setup")
+BIN = os.path.join(ROOT, "build", "deskknock-setup")
 PUB = os.environ.get("DK_TEST_PUB", "")
 
 def make_pty_proc(args, env_extra=None):
@@ -72,7 +72,7 @@ def main():
     tmp = tempfile.mkdtemp(prefix="dk-tui-")
     try:
         pam = os.path.join(tmp, "system-auth")
-        conf = os.path.join(tmp, "pam_desknock.conf")
+        conf = os.path.join(tmp, "pam_deskknock.conf")
         backups = os.path.join(tmp, "backups")
         write_pam_fixture(pam)
 
@@ -121,7 +121,7 @@ def main():
         assert "phone_ip = 127.0.0.1" in cfg
         with open(pam) as f:
             ptxt = f.read()
-        assert "pam_desknock.so" in ptxt
+        assert "pam_deskknock.so" in ptxt
         print("ok: TUI wizard apply")
 
         # 4) TUI discovery picks phone + key from fake avahi-browse output
@@ -135,8 +135,8 @@ def main():
         with open(fake_avahi, "w") as f:
             f.write("#!/bin/sh\n"
                     "cat <<'EOP'\n"
-                    "=;eth0;IPv4;DeskKnock;_desknock._udp;local;android.local;192.168.178.176;47653;\"v=1\" \"pub=" + PUB + "\" \"model=23117RA68G\"\n"
-                    "=;eth0;IPv6;DeskKnock;_desknock._udp;local;android.local;fe80::1;47653;\"v=1\" \"pub=" + PUB + "\" \"model=23117RA68G\"\n"
+                    "=;eth0;IPv4;DeskKnock;_deskknock._udp;local;android.local;192.168.178.176;47653;\"v=1\" \"pub=" + PUB + "\" \"model=23117RA68G\"\n"
+                    "=;eth0;IPv6;DeskKnock;_deskknock._udp;local;android.local;fe80::1;47653;\"v=1\" \"pub=" + PUB + "\" \"model=23117RA68G\"\n"
                     "EOP\n")
         os.chmod(fake_avahi, 0o755)
         env_extra = {"PATH": fakebin + ":" + os.environ.get("PATH", "")}
@@ -168,7 +168,7 @@ def main():
         assert "phone_ip = 192.168.178.176" in cfgtext
         assert "public_key_b64 = " + PUB in cfgtext
         with open(fakepam) as f:
-            assert "pam_desknock.so" in f.read()
+            assert "pam_deskknock.so" in f.read()
         print("ok: TUI mDNS discovery picker")
 
         # 5) --no-tui forces plain output even on a pty

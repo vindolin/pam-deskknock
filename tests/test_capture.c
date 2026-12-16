@@ -1,5 +1,5 @@
 #include "test_util.h"
-#include "desknock/capture.h"
+#include "deskknock/capture.h"
 
 #include <errno.h>
 #include <fcntl.h>

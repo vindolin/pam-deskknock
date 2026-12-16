@@ -4,11 +4,11 @@ plugins {
 }
 
 android {
-    namespace = "dev.desknock.app"
+    namespace = "dev.deskknock.app"
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "dev.desknock.app"
+        applicationId = "dev.deskknock.app"
         minSdk = 26
         targetSdk = 35
         versionCode = 1

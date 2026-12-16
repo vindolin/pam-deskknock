@@ -1,10 +1,10 @@
 #include "test_util.h"
-#include "desknock/capture.h"
-#include "desknock/config.h"
-#include "desknock/crypto.h"
-#include "desknock/log.h"
-#include "desknock/protocol.h"
-#include "desknock/session.h"
+#include "deskknock/capture.h"
+#include "deskknock/config.h"
+#include "deskknock/crypto.h"
+#include "deskknock/log.h"
+#include "deskknock/protocol.h"
+#include "deskknock/session.h"
 
 #include <arpa/inet.h>
 #include <errno.h>

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build and run pam_desknock (Android app + Linux module/tools).
+# Build and run pam_deskknock (Android app + Linux module/tools).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -111,8 +111,8 @@ if [[ $DO_ANDROID -eq 1 ]]; then
         if [[ -n "$SERIAL" ]]; then
             echo "==> Installing on $SERIAL"
             adb -s "$SERIAL" install -r "$APK_SRC"
-            adb -s "$SERIAL" shell pm grant dev.desknock.app android.permission.POST_NOTIFICATIONS >/dev/null 2>&1 || true
-            adb -s "$SERIAL" shell am start -n dev.desknock.app/.MainActivity >/dev/null
+            adb -s "$SERIAL" shell pm grant dev.deskknock.app android.permission.POST_NOTIFICATIONS >/dev/null 2>&1 || true
+            adb -s "$SERIAL" shell am start -n dev.deskknock.app/.MainActivity >/dev/null
             echo "==> Launched DeskKnock. Tap START in the app if the listener is not running."
         fi
     fi

@@ -10,7 +10,7 @@ typedef int (*pam_setcred_fn)(pam_handle_t *, int, int, const char **);
 
 int main(void)
 {
-    void *h = dlopen("build/pam_desknock.so", RTLD_NOW);
+    void *h = dlopen("build/pam_deskknock.so", RTLD_NOW);
     CHECK(h != NULL);
     if (!h) {
         fprintf(stderr, "%s\n", dlerror());
@@ -27,9 +27,9 @@ int main(void)
     memcpy(&setcred, &sym_setcred, sizeof(setcred));
     if (auth && setcred) {
         CHECK(setcred(NULL, 0, 0, NULL) == PAM_SUCCESS);
-        const char *argv[] = { "conf=/nonexistent/desknock-test.conf" };
+        const char *argv[] = { "conf=/nonexistent/deskknock-test.conf" };
         CHECK(auth(NULL, 0, 1, argv) == PAM_IGNORE);
-        const char *argv2[] = { "conf=/nonexistent/desknock-test.conf",
+        const char *argv2[] = { "conf=/nonexistent/deskknock-test.conf",
                                 "bogus=1" };
         CHECK(auth(NULL, 0, 2, argv2) == PAM_IGNORE);
     }

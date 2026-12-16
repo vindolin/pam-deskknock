@@ -1,6 +1,6 @@
-#include "desknock/capture.h"
+#include "deskknock/capture.h"
 
-#include "desknock/log.h"
+#include "deskknock/log.h"
 
 #include <errno.h>
 #include <inttypes.h>

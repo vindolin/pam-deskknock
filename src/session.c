@@ -1,8 +1,8 @@
-#include "desknock/session.h"
+#include "deskknock/session.h"
 
-#include "desknock/log.h"
-#include "desknock/protocol.h"
-#include "desknock/crypto.h"
+#include "deskknock/log.h"
+#include "deskknock/protocol.h"
+#include "deskknock/crypto.h"
 
 #include <arpa/inet.h>
 #include <errno.h>

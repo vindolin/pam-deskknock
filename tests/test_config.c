@@ -1,5 +1,5 @@
 #include "test_util.h"
-#include "desknock/config.h"
+#include "deskknock/config.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -9,7 +9,7 @@
 
 static int write_temp(const char *content, char *path, size_t pathlen)
 {
-    char tmpl[] = "/tmp/desknock_cfg_XXXXXX";
+    char tmpl[] = "/tmp/deskknock_cfg_XXXXXX";
     int fd = mkstemp(tmpl);
     if (fd < 0)
         return -1;
@@ -44,7 +44,7 @@ static void test_valid_file(void)
         "\n"
         "phone_ip = 192.168.1.50\r\n"
         "phone_port = 47654\r\n"
-        "public_key_file = /etc/pam_desknock/pubkey.pem\r\n"
+        "public_key_file = /etc/pam_deskknock/pubkey.pem\r\n"
         "window_ms = 3500   # capture window\n"
         "tolerance_ms = 15\n"
         "min_taps = 4\n"
@@ -64,7 +64,7 @@ static void test_valid_file(void)
     unlink(path);
     CHECK_STR_EQ(c.phone_ip, "192.168.1.50");
     CHECK_UINT_EQ(c.phone_port, 47654);
-    CHECK_STR_EQ(c.public_key_file, "/etc/pam_desknock/pubkey.pem");
+    CHECK_STR_EQ(c.public_key_file, "/etc/pam_deskknock/pubkey.pem");
     CHECK(c.public_key_b64[0] == '\0');
     CHECK_UINT_EQ(c.window_ms, 3500);
     CHECK_UINT_EQ(c.tolerance_ms, 15);
@@ -150,7 +150,7 @@ static void test_invalid_file(void)
     }
     dk_config_t c;
     dk_config_init(&c);
-    CHECK(dk_config_load_file(&c, "/nonexistent/desknock.conf", err,
+    CHECK(dk_config_load_file(&c, "/nonexistent/deskknock.conf", err,
                               sizeof(err)) != 0);
 }
 
@@ -169,7 +169,7 @@ static void test_untrusted_config_file(void)
 
     char realpath_buf[64];
     CHECK(write_temp(content, realpath_buf, sizeof(realpath_buf)) == 0);
-    char link_path[] = "/tmp/desknock_cfg_link_XXXXXX";
+    char link_path[] = "/tmp/deskknock_cfg_link_XXXXXX";
     int fd = mkstemp(link_path);
     CHECK(fd >= 0);
     if (fd >= 0)

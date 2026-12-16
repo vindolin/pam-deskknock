@@ -1,10 +1,10 @@
-# pam_desknock
+# pam_deskknock
 
 <p align="center">
   <img src="docs/screenshot.png?v=2" alt="DeskKnock Android app" width="320">
 </p>
 
-`pam_desknock` is a local-first Linux PAM authentication module that unlocks a
+`pam_deskknock` is a local-first Linux PAM authentication module that unlocks a
 desktop by proving **physical co-presence** with an Android phone resting on
 the same desk. No Bluetooth pairing, cloud service, or push notifications are
 involved: both devices independently time 4–5 taps on a modifier key
@@ -35,7 +35,7 @@ The full wire format and signing rules are in
    `[0, d1, d2, ...]`; Android records Z-axis vibration peaks and computes the
    same relative delta vector.
 3. Android signs the canonical binary payload
-   `"pam_desknock/v1\n" || nonce || uint8 count || uint32_be deltas[]` using
+   `"pam_deskknock/v1\n" || nonce || uint8 count || uint32_be deltas[]` using
    `SHA256withECDSA` with a P-256 key in Android Keystore (StrongBox where
    available) and replies over UDP.
 4. Linux checks the nonce (constant-time), verifies the DER signature against
@@ -53,26 +53,26 @@ The full wire format and signing rules are in
 ## Repository layout
 
 ```
-include/desknock/      Public headers (protocol, config, crypto, capture, session)
+include/deskknock/      Public headers (protocol, config, crypto, capture, session)
 src/                   C implementation:
   base64.c json.c      Strict canonical base64 and minimal RFC 8259 JSON parser
   protocol.c           Challenge/response/error packets, canonical payload, tap matching
-  config.c             /etc/pam_desknock.conf parser and validation
+  config.c             /etc/pam_deskknock.conf parser and validation
   crypto.c             OpenSSL EVP P-256 key loading, ECDSA sign/verify
   capture.c            evdev scanning, EVIOCSCLOCKID, tap timestamp capture
   session.c            UDP challenge/capture/verify state machine
-  pam_desknock.c       PAM entry points (pam_sm_authenticate, pam_sm_setcred)
+  pam_deskknock.c       PAM entry points (pam_sm_authenticate, pam_sm_setcred)
 tools/
-  desknock_keygen.c    P-256 keygen for the simulator/tests
-  desknock_sim_phone.c Pocket phone simulator (replays given deltas and signs)
-  desknock_auth.c      Standalone one-shot diagnostic session (no PAM/sudo needed)
-  desknock_setup.c     ncurses setup wizard: preflight, phone/key dialogs,
+  deskknock_keygen.c    P-256 keygen for the simulator/tests
+  deskknock_sim_phone.c Pocket phone simulator (replays given deltas and signs)
+  deskknock_auth.c      Standalone one-shot diagnostic session (no PAM/sudo needed)
+  deskknock_setup.c     ncurses setup wizard: preflight, phone/key dialogs,
                        options menu, live-test progress, PAM diff preview,
                        apply/backup/restore (line fallback for non-TTY/--no-tui)
 tests/                 8 C test binaries (json, base64, protocol, config, crypto,
                        capture, loopback session engine, PAM module dlopen)
 android/               Kotlin Android companion app (Gradle project, no runtime deps)
-etc/                   Example pam_desknock.conf and PAM stack snippet
+etc/                   Example pam_deskknock.conf and PAM stack snippet
 docs/protocol.md       Complete wire protocol and timing algorithm specification
 ```
 
@@ -84,7 +84,7 @@ docs/protocol.md       Complete wire protocol and timing algorithm specification
 - OpenSSL 3+ development headers (`openssl/evp.h`, `openssl/core_names.h`)
 - PAM development headers (`security/pam_modules.h`)
 - Linux evdev headers (`linux/input.h`)
-- ncursesw development headers/libraries for the `desknock-setup` TUI
+- ncursesw development headers/libraries for the `deskknock-setup` TUI
   (`pkg-config ncursesw`; falls back to plain line mode without a TTY or with
   `--no-tui`)
 
@@ -97,7 +97,7 @@ docs/protocol.md       Complete wire protocol and timing algorithm specification
 ## Build and test (Linux)
 
 ```sh
-make                       # libdesknock.a, pam_desknock.so, keygen, sim-phone, auth, setup
+make                       # libdeskknock.a, pam_deskknock.so, keygen, sim-phone, auth, setup
 make test                  # 8 C test binaries (825 checks) + setup fixture & PTY TUI tests
 ```
 
@@ -116,22 +116,22 @@ sudo make install
 #   Arch/Fedora:   default /usr/lib/security
 ```
 
-`make install` installs `pam_desknock.so`, the CLI tools (`desknock-auth`,
-`desknock-keygen`, `desknock-sim-phone`, `desknock-setup`), and copies the
-example config to `/etc/pam_desknock.conf` only if it does not already exist.
+`make install` installs `pam_deskknock.so`, the CLI tools (`deskknock-auth`,
+`deskknock-keygen`, `deskknock-sim-phone`, `deskknock-setup`), and copies the
+example config to `/etc/pam_deskknock.conf` only if it does not already exist.
 The config contains the pinned public key and is installed mode `0640`; keep
 it readable only by root (PAM modules usually run as root or setuid-root).
 
-Edit `/etc/pam_desknock.conf` (see
-[`etc/pam_desknock.conf.example`](etc/pam_desknock.conf.example)) and add the
+Edit `/etc/pam_deskknock.conf` (see
+[`etc/pam_deskknock.conf.example`](etc/pam_deskknock.conf.example)) and add the
 module to your PAM auth stack, immediately before `pam_unix.so`:
 
 ```
-auth [success=1 default=ignore] pam_desknock.so conf=/etc/pam_desknock.conf
+auth [success=1 default=ignore] pam_deskknock.so conf=/etc/pam_deskknock.conf
 auth required pam_unix.so try_first_pass nullok
 ```
 
-See [`etc/pam.d/pam_desknock.example`](etc/pam.d/pam_desknock.example). On
+See [`etc/pam.d/pam_deskknock.example`](etc/pam.d/pam_deskknock.example). On
 success DeskKnock skips the next module; on any failure/ignore PAM continues to
 `pam_unix.so`, so password unlock remains the fallback. The module itself does
 not need to be run as the user in the `input` group when loaded by a setuid
@@ -139,9 +139,9 @@ root PAM service (login/greeter/sudo); if your service runs as the user, add
 that user to `input` or install a udev rule granting read access to
 `/dev/input/event*`.
 
-PAM arguments supported by `pam_desknock.so`:
+PAM arguments supported by `pam_deskknock.so`:
 
-- `conf=/path/to/file` — override config path (default `/etc/pam_desknock.conf`)
+- `conf=/path/to/file` — override config path (default `/etc/pam_deskknock.conf`)
 - `debug` — verbose logging to syslog (`LOG_AUTHPRIV`)
 - `key=value` — override any configuration option (for example `window_ms=2500`)
 
@@ -180,7 +180,7 @@ AndroidX or other runtime dependencies):
 - `BootReceiver.kt` — restarts the foreground listener after
   `BOOT_COMPLETED` or app update when auto-start was enabled.
 - `MdnsAdvertiser.kt` — advertises the listener via Android NSD/mDNS as
-  `_desknock._udp` with TXT records `v=1`, `model=<device>`, and
+  `_deskknock._udp` with TXT records `v=1`, `model=<device>`, and
   `pub=<base64 SPKI public key>` (held together with a Wi-Fi multicast lock)
   so the Linux setup wizard can discover the phone and its key automatically.
   If you generate a new key, Stop and Start listening again to re-advertise it.
@@ -208,9 +208,9 @@ A debug APK built during this session is at `dist/DeskKnock-debug.apk`.
 2. Connect the phone to the same LAN as the desktop. Note the phone's LAN IP
    shown in the app (use a DHCP reservation or static IP so it does not change).
 3. Tap **Copy config** in the app and paste the snippet into
-   `/etc/pam_desknock.conf` on the Linux machine (or copy the key into a PEM
+   `/etc/pam_deskknock.conf` on the Linux machine (or copy the key into a PEM
    file and set `public_key_file`). Set `phone_ip` to the phone's LAN IP.
-   If you use `desknock-setup`'s mDNS discovery, compare the key fingerprint
+   If you use `deskknock-setup`'s mDNS discovery, compare the key fingerprint
    shown by the wizard with the one shown under the public key in the app and
    confirm only if they match exactly. On a shared LAN, also set the Linux
    host's IP as the allowed peer in the app.
@@ -221,7 +221,7 @@ A debug APK built during this session is at `dist/DeskKnock-debug.apk`.
 5. Install the PAM module and add the stack line shown above for your login
    manager/lockscreen.
 6. Lock the desktop, press `Right Ctrl` 4–5 times at a steady rhythm on the
-   desk, and the unlock should complete with `pam_desknock`; if the phone is
+   desk, and the unlock should complete with `pam_deskknock`; if the phone is
    unreachable or timing does not match, PAM falls through to the normal
    password prompt.
 
@@ -254,11 +254,11 @@ rejected, and invalid values fail closed (the module falls back to password).
 
 ## Console setup wizard on a new machine
 
-`desknock-setup` automates the manual setup steps on a fresh machine:
+`deskknock-setup` automates the manual setup steps on a fresh machine:
 
 ```sh
 sudo make install                 # installs deskknock-setup in /usr/bin too
-sudo desknock-setup               # ncurses TUI wizard
+sudo deskknock-setup               # ncurses TUI wizard
 ```
 
 The interactive TUI (ncursesw; automatically used on a TTY, with a plain
@@ -283,15 +283,15 @@ line-based fallback for pipes or `--no-tui`) provides:
 The wizard validates the P-256 key using the same crypto code as the module
 and only applies changes after confirmation.
 
-It creates timestamped backups under `/var/lib/desknock/backups/` and records
+It creates timestamped backups under `/var/lib/deskknock/backups/` and records
 the latest one in `LATEST`. Other modes:
 
 ```sh
-desknock-setup --status                          # module/config/PAM/backup state
-desknock-setup --discover                        # list phones advertised via mDNS
-desknock-setup --test --conf /etc/pam_desknock.conf
-sudo desknock-setup --restore                    # restore latest PAM + config backup
-desknock-setup --dry-run --skip-test --force \
+deskknock-setup --status                          # module/config/PAM/backup state
+deskknock-setup --discover                        # list phones advertised via mDNS
+deskknock-setup --test --conf /etc/pam_deskknock.conf
+sudo deskknock-setup --restore                    # restore latest PAM + config backup
+deskknock-setup --dry-run --skip-test --force \
     --phone-ip 192.168.1.50 --public-key-b64 '...' \
     --conf /tmp/test.conf --pam-auth /tmp/pam-auth --backup-dir /tmp/backups
 ```
@@ -314,25 +314,25 @@ mode and status.
 
 ## Testing without a phone (simulator)
 
-`desknock-keygen` creates a P-256 key pair for the simulator/tests. In
+`deskknock-keygen` creates a P-256 key pair for the simulator/tests. In
 production the private key never leaves Android Keystore.
 
 ```sh
-./build/desknock-keygen --private ./sim_private.pem --public ./sim_public.pem
-# In /etc/pam_desknock.conf (or a copy passed with conf=):
+./build/deskknock-keygen --private ./sim_private.pem --public ./sim_public.pem
+# In /etc/pam_deskknock.conf (or a copy passed with conf=):
 #   phone_ip = 127.0.0.1
 #   phone_port = 47653
 #   public_key_file = /absolute/path/to/sim_public.pem
 
-./build/desknock-sim-phone --key ./sim_private.pem \
+./build/deskknock-sim-phone --key ./sim_private.pem \
     --deltas 0,200,420,650 --port 47653
 ```
 
 For a real-device diagnostic without installing into PAM, use
-`./build/desknock-auth --conf /path/to/config` (users in the `input` group can
+`./build/deskknock-auth --conf /path/to/config` (users in the `input` group can
 read evdev). It runs one session and prints both delta vectors and the verdict.
 A live config with the paired phone's IP and public key prepared during this
-session is at `dist/desknock-live.conf`.
+session is at `dist/deskknock-live.conf`.
 
 The simulator does not sense taps; after the challenge's `window_ms` it signs
 the deltas given on the command line, mimicking an Android phone. Tap Right
@@ -347,7 +347,7 @@ also useful for a firewall/packet-path check before relying on the phone.
   the nonce is inside the signed payload and compared in constant time.
 - **Authentication:** ECDSA P-256 / SHA-256 with a pinned public key. Non-P-256
   keys and malformed DER signatures are rejected. The app shows the key
-  fingerprint (first 128 bits of SHA-256 of the SPKI DER); `desknock-setup`
+  fingerprint (first 128 bits of SHA-256 of the SPKI DER); `deskknock-setup`
   shows the same fingerprint and requires explicit confirmation before pinning
   a key discovered via mDNS.
 - **Co-presence is probabilistic:** any phone with the key that senses a
@@ -381,20 +381,20 @@ also useful for a firewall/packet-path check before relying on the phone.
   2) extra ring events; Linux still requires every one of its own tap
   intervals to match selected phone events within the tolerance. Set
   `max_extra_taps = 0` for strict equal-count matching.
-- **Config/key file integrity:** the PAM module opens `/etc/pam_desknock.conf`
+- **Config/key file integrity:** the PAM module opens `/etc/pam_deskknock.conf`
   and any `public_key_file` with `O_NOFOLLOW`, requires a regular file owned by
   root (or the invoking user when not running as root), and rejects
-  group/other-writable files. `desknock-setup` applies the same check and
+  group/other-writable files. `deskknock-setup` applies the same check and
   refuses user-writable key paths when run as root; prefer `public_key_b64` or
   a root-owned PEM file under `/etc`.
-- **Validated backups/restore:** `desknock-setup --restore` refuses backup
+- **Validated backups/restore:** `deskknock-setup --restore` refuses backup
   directories or files that are symlinks, not owned by root (or the invoking
   user), or group/other-writable, and ignores untrusted paths/ownership/modes
   from backup metadata. Root restores are limited to `/etc/pam.d/*` PAM files
-  and `/etc/pam_desknock.conf` unless the exact custom paths are passed with
+  and `/etc/pam_deskknock.conf` unless the exact custom paths are passed with
   `--pam-auth`/`--conf`; restored modes have setuid/setgid/write bits stripped
   and root restores force root ownership.
-- **Fallback:** do not make `pam_desknock` `required` if you want password
+- **Fallback:** do not make `pam_deskknock` `required` if you want password
   fallback; use the `[success=1 default=ignore]` stack line shown above.
 - **Clock sync:** not needed; only relative intervals on each device are
   compared.
@@ -412,7 +412,7 @@ warranty; use it at your own risk.
 - **Always falls back to password / timeout:** verify phone IP/port, that the
   app says “Listening”, Wi-Fi is on and on the same subnet, and the phone
   firewall allows UDP 47653. Enable `debug` in the config and check
-  `journalctl -t pam_desknock` / `/var/log/auth.log` (LOG_AUTHPRIV).
+  `journalctl -t pam_deskknock` / `/var/log/auth.log` (LOG_AUTHPRIV).
 - **`no /dev/input/event* device supports key_code`:** ensure the keyboard
   exposes `KEY_RIGHTCTRL` and the PAM process can read the event device
   (usually root/setuid root; add the service user to the `input` group if

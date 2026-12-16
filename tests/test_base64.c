@@ -1,5 +1,5 @@
 #include "test_util.h"
-#include "desknock/base64.h"
+#include "deskknock/base64.h"
 
 #include <stdlib.h>
 #include <string.h>

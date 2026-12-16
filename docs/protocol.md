@@ -1,7 +1,7 @@
-# pam_desknock wire protocol — version 1
+# pam_deskknock wire protocol — version 1
 
 This document is the normative description of the exchange between the Linux
-PAM module (`pam_desknock`) and the Android companion app. The original handoff
+PAM module (`pam_deskknock`) and the Android companion app. The original handoff
 sketched the challenge packet; the response, error, and canonical signing
 formats below complete that draft.
 
@@ -65,7 +65,7 @@ The response is typically ~210–260 bytes, well below the 1400-byte limit.
 The Android app advertises its listener via DNS-SD so a new Linux machine can
 find it without manually typing the IP:
 
-- Service type: `_desknock._udp`
+- Service type: `_deskknock._udp`
 - Instance name: `DeskKnock` (Android may append a suffix on conflict)
 - Port: the listener UDP port (`47653` by default)
 - TXT records:
@@ -73,15 +73,15 @@ find it without manually typing the IP:
   - `pub=<base64 SPKI DER>` — the same public key pinned by Linux
   - `model=<device model>` — informational label
 
-`desknock-setup` discovers these with `avahi-browse -r -t -p _desknock._udp`,
+`deskknock-setup` discovers these with `avahi-browse -r -t -p _deskknock._udp`,
 prefers IPv4 when both families are advertised, deduplicates results, and lets
 the user pick a phone; selecting it fills in `phone_ip`, `phone_port`, and
 `public_key_b64`. DNS-SD is **not** part of authentication and is not signed:
 a LAN attacker could advertise a different phone/key, so both the Android app
-and `desknock-setup` display the same short key fingerprint (first 128 bits of
+and `deskknock-setup` display the same short key fingerprint (first 128 bits of
 SHA-256 of the SPKI DER, e.g. `D00EDFCD 89751420 D053315B 772FDA58`) and the
 wizard requires the user to confirm they match before pinning the key in
-`/etc/pam_desknock.conf`. Manual IP/key
+`/etc/pam_deskknock.conf`. Manual IP/key
 entry and `--discover` (plain listing) are also available when Avahi is not
 installed. If the Android key is regenerated, restart the listener to update
 the advertisement.
@@ -116,7 +116,7 @@ binary byte string and sign/verify that with **ECDSA P-256 + SHA-256**:
 
 | Offset | Length | Contents |
 |---|---|---|
-| 0 | 16 | ASCII domain separator `pam_desknock/v1\n` (includes trailing LF) |
+| 0 | 16 | ASCII domain separator `pam_deskknock/v1\n` (includes trailing LF) |
 | 16 | 32 | Raw challenge nonce bytes |
 | 48 | 1 | Tap count `n` as an unsigned byte (1..16) |
 | 49 | 4·n | Tap deltas as big-endian unsigned 32-bit integers (`deltas_ms[0..n-1]`) |
@@ -126,14 +126,14 @@ Total length is `49 + 4n` bytes (65 bytes for 4 taps, 69 for 5 taps, up to
 
 - **Android** keeps the private key in Android Keystore (ECDSA P-256,
   StrongBox where available) and signs with `SHA256withECDSA`, producing DER.
-- **Linux** pins the corresponding public key in `/etc/pam_desknock.conf`
+- **Linux** pins the corresponding public key in `/etc/pam_deskknock.conf`
   (PEM file or base64 SPKI DER) and verifies with OpenSSL EVP. Keys that are
   not EC P-256 are rejected at load time.
 
 Example for `nonce = 00 01 ... 1f` and deltas `[0, 214, 431, 655]`:
 
 ```
-70 61 6d 5f 64 65 73 6b 6e 6f 63 6b 2f 76 31 0a   "pam_desknock/v1\n"
+70 61 6d 5f 64 65 73 6b 6e 6f 63 6b 2f 76 31 0a   "pam_deskknock/v1\n"
 00 01 02 ... 1f                                    nonce[32]
 04                                                 tap count
 00 00 00 00  00 00 00 d6  00 00 01 af  00 00 02 8f  deltas (BE)
@@ -232,4 +232,4 @@ Example for `nonce = 00 01 ... 1f` and deltas `[0, 214, 431, 655]`:
 | Timeout, network, key/config error, any remote error packet (including `too_few_taps`), or only malformed/bad-signature packets received | `timeout`, `network_error`, `key_error`, `config_error`, `remote_error`, `malformed_packet`, `bad_signature`, … | `PAM_IGNORE` |
 
 Both `PAM_AUTH_ERR` and `PAM_IGNORE` fall through to `pam_unix.so` in the
-recommended stack (`auth [success=1 default=ignore] pam_desknock.so ...`).
+recommended stack (`auth [success=1 default=ignore] pam_deskknock.so ...`).

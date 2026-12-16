@@ -1,6 +1,6 @@
-#include "desknock/crypto.h"
+#include "deskknock/crypto.h"
 
-#include "desknock/base64.h"
+#include "deskknock/base64.h"
 
 #include <errno.h>
 #include <stdarg.h>
@@ -305,10 +305,10 @@ static int write_pem_atomic(const char *path, BIO *bio, mode_t mode,
     const char *slash = strrchr(path, '/');
     int n;
     if (slash) {
-        n = snprintf(tmpl, sizeof(tmpl), "%.*s/.desknock-key.tmp.XXXXXX",
+        n = snprintf(tmpl, sizeof(tmpl), "%.*s/.deskknock-key.tmp.XXXXXX",
                      (int)(slash - path), path);
     } else {
-        n = snprintf(tmpl, sizeof(tmpl), ".desknock-key.tmp.XXXXXX");
+        n = snprintf(tmpl, sizeof(tmpl), ".deskknock-key.tmp.XXXXXX");
     }
     if (n < 0 || (size_t)n >= sizeof(tmpl)) {
         set_err(err, errlen, "path too long: %s", path);

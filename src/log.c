@@ -1,4 +1,4 @@
-#include "desknock/log.h"
+#include "deskknock/log.h"
 
 #include <stdarg.h>
 #include <stdio.h>
@@ -39,6 +39,6 @@ void dk_log(int level, const char *fmt, ...)
     if (g_handler) {
         g_handler(level, buf);
     } else {
-        fprintf(stderr, "desknock[%s]: %s\n", level_name(level), buf);
+        fprintf(stderr, "deskknock[%s]: %s\n", level_name(level), buf);
     }
 }

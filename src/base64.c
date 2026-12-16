@@ -1,4 +1,4 @@
-#include "desknock/base64.h"
+#include "deskknock/base64.h"
 
 static const char b64_alpha[] =
     "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";

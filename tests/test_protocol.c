@@ -1,6 +1,6 @@
 #include "test_util.h"
-#include "desknock/protocol.h"
-#include "desknock/base64.h"
+#include "deskknock/protocol.h"
+#include "deskknock/base64.h"
 
 #include <stdio.h>
 #include <string.h>

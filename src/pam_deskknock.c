@@ -1,0 +1,193 @@
+/* pam_deskknock — PAM authentication via keyboard/phone seismic co-presence. */
+#include "deskknock/capture.h"
+#include "deskknock/config.h"
+#include "deskknock/log.h"
+#include "deskknock/session.h"
+
+#include <security/pam_appl.h>
+#include <security/pam_modules.h>
+#include <security/pam_ext.h>
+
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <syslog.h>
+
+#define PAM_DESKKNOCK_EXPORT __attribute__((visibility("default")))
+
+static void pam_log_handler(int level, const char *msg)
+{
+    int prio = LOG_DEBUG;
+    switch (level) {
+    case DK_LOG_DEBUG: prio = LOG_DEBUG; break;
+    case DK_LOG_INFO: prio = LOG_INFO; break;
+    case DK_LOG_WARN: prio = LOG_WARNING; break;
+    case DK_LOG_ERR: prio = LOG_ERR; break;
+    }
+    syslog(LOG_AUTHPRIV | prio, "%s", msg);
+}
+
+typedef struct {
+    pam_handle_t *pamh;
+    int enabled;
+    uint32_t last_sec;
+} pam_countdown_t;
+
+static void pam_countdown_cb(void *user, uint32_t elapsed_ms,
+                             uint32_t window_ms)
+{
+    pam_countdown_t *cd = user;
+    if (!cd->enabled)
+        return;
+    uint32_t remaining = elapsed_ms < window_ms ? window_ms - elapsed_ms : 0;
+    uint32_t sec = remaining / 1000;
+    if (sec == 0 || sec == cd->last_sec)
+        return;
+    cd->last_sec = sec;
+    if (pam_info(cd->pamh, "%u...", sec) != PAM_SUCCESS)
+        cd->enabled = 0;
+}
+
+static int split_arg(const char *arg, const char **key, size_t *key_len,
+                     const char **val)
+{
+    const char *eq = strchr(arg, '=');
+    if (!eq)
+        return 0;
+    *key = arg;
+    *key_len = (size_t)(eq - arg);
+    *val = eq + 1;
+    return 1;
+}
+
+PAM_DESKKNOCK_EXPORT int pam_sm_authenticate(pam_handle_t *pamh, int flags,
+                                            int argc, const char **argv)
+{
+    (void)flags;
+    openlog("pam_deskknock", LOG_PID, LOG_AUTHPRIV);
+    dk_log_set_handler(pam_log_handler);
+
+    const char *conf_path = DK_DEFAULT_CONF;
+    int arg_debug = 0;
+    int rc = PAM_IGNORE;
+
+    for (int i = 0; i < argc; i++) {
+        if (!argv[i])
+            continue;
+        if (strcmp(argv[i], "debug") == 0) {
+            arg_debug = 1;
+            continue;
+        }
+        const char *key = NULL, *val = NULL;
+        size_t klen = 0;
+        if (!split_arg(argv[i], &key, &klen, &val))
+            continue;
+        if (klen == 4 && memcmp(key, "conf", 4) == 0)
+            conf_path = val;
+    }
+
+    dk_log_set_debug(arg_debug);
+
+    dk_config_t cfg;
+    dk_config_init(&cfg);
+    char err[256] = { 0 };
+    if (dk_config_load_file(&cfg, conf_path, err, sizeof(err)) != 0) {
+        dk_log(DK_LOG_ERR, "cannot load config %s: %s", conf_path, err);
+        goto out;
+    }
+
+    /* Re-parse argv for overrides now that config is loaded. */
+    for (int i = 0; i < argc; i++) {
+        if (!argv[i] || strcmp(argv[i], "debug") == 0)
+            continue;
+        const char *key = NULL, *val = NULL;
+        size_t klen = 0;
+        if (!split_arg(argv[i], &key, &klen, &val))
+            continue;
+        if (klen == 4 && memcmp(key, "conf", 4) == 0)
+            continue;
+        char kbuf[64];
+        if (klen >= sizeof(kbuf)) {
+            dk_log(DK_LOG_ERR, "PAM argument key too long");
+            goto out;
+        }
+        memcpy(kbuf, key, klen);
+        kbuf[klen] = '\0';
+        char oerr[128] = { 0 };
+        if (dk_config_set_option(&cfg, kbuf, val, oerr, sizeof(oerr)) != 0) {
+            dk_log(DK_LOG_ERR, "invalid PAM option %s: %s", argv[i], oerr);
+            goto out;
+        }
+    }
+    if (arg_debug)
+        cfg.debug = 1;
+    dk_log_set_debug(cfg.debug);
+    if (dk_config_validate(&cfg, err, sizeof(err)) != 0) {
+        dk_log(DK_LOG_ERR, "invalid configuration: %s", err);
+        goto out;
+    }
+
+    dk_capture_t *cap = dk_capture_create(cfg.key_code);
+    if (!cap) {
+        dk_log(DK_LOG_ERR, "out of memory");
+        goto out;
+    }
+    int ndev = dk_capture_open_devices(cap, cfg.debug);
+    if (ndev < 0) {
+        dk_log(DK_LOG_ERR, "failed to set up input capture");
+        dk_capture_free(cap);
+        goto out;
+    }
+    if (ndev == 0) {
+        dk_log(DK_LOG_WARN,
+               "no /dev/input/event* device supports key_code %u; "
+               "is the user in the 'input' group?",
+               cfg.key_code);
+        dk_capture_free(cap);
+        goto out;
+    }
+
+    /* Show a visible prompt in the PAM conversation while taps are captured.
+     * Some display managers/lockscreens ignore PAM_TEXT_INFO, but terminals
+     * (sudo, login, su, TTY) display it. */
+    pam_countdown_t countdown = {
+        .pamh = pamh,
+        .enabled = 1,
+        .last_sec = 0,
+    };
+    if (pam_info(pamh, "who's there?") != PAM_SUCCESS) {
+        dk_log(DK_LOG_DEBUG, "pam_info(\"who's there?\") was not delivered");
+        countdown.enabled = 0;
+    }
+
+    dk_session_result_t res;
+    if (dk_session_run_ex(&cfg, cap, &res, cfg.debug, pam_countdown_cb,
+                          &countdown) != 0) {
+        dk_capture_free(cap);
+        goto out;
+    }
+    if (res.status == DK_OK) {
+        rc = PAM_SUCCESS;
+    } else {
+        dk_log(DK_LOG_INFO, "authentication failed: %s (%s)",
+               dk_status_str(res.status), res.detail);
+        rc = dk_status_is_proof_failure(res.status) ? PAM_AUTH_ERR : PAM_IGNORE;
+    }
+    dk_capture_free(cap);
+
+out:
+    dk_log_set_handler(NULL);
+    closelog();
+    return rc;
+}
+
+PAM_DESKKNOCK_EXPORT int pam_sm_setcred(pam_handle_t *pamh, int flags, int argc,
+                                       const char **argv)
+{
+    (void)pamh;
+    (void)flags;
+    (void)argc;
+    (void)argv;
+    return PAM_SUCCESS;
+}
