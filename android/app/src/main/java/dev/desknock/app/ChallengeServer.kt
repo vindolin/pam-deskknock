@@ -1,0 +1,303 @@
+package dev.desknock.app
+
+import android.content.Context
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.SystemClock
+import android.util.Base64
+import android.util.Log
+import java.net.DatagramPacket
+import java.net.DatagramSocket
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.SocketException
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+
+/**
+ * UDP challenge listener + vibration capture. For each valid challenge it
+ * captures Z-axis linear acceleration for the requested window, extracts
+ * relative tap deltas, and replies with a Keystore-signed response packet.
+ */
+class ChallengeServer(
+    context: Context,
+    private val listenPort: Int = Protocol.DEFAULT_PORT,
+    private val onStatus: (String) -> Unit,
+) {
+    private val sensorManager =
+        context.applicationContext.getSystemService(Context.SENSOR_SERVICE) as SensorManager
+    private val linearAccel: Sensor? =
+        sensorManager.getDefaultSensor(Sensor.TYPE_LINEAR_ACCELERATION)
+    private val accelerometer: Sensor? =
+        sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+    private val sensorThread = HandlerThread("desknock-sensor").apply { start() }
+    private val sensorHandler = Handler(sensorThread.looper)
+
+    private val running = AtomicBoolean(false)
+    @Volatile
+    private var serverThread: Thread? = null
+    @Volatile
+    private var socket: DatagramSocket? = null
+
+    private val cacheLock = Any()
+    private var capturingNonceKey: String? = null
+    private var cachedNonceKey: String? = null
+    private var cachedPacket: ByteArray? = null
+    private var cachedAtMs = 0L
+    private val cacheTtlMs = 10_000L
+
+    fun start() {
+        if (!running.compareAndSet(false, true)) return
+        val thread = Thread({ runLoop() }, "desknock-udp").apply { isDaemon = true }
+        serverThread = thread
+        thread.start()
+    }
+
+    fun stop() {
+        if (!running.compareAndSet(true, false)) return
+        try {
+            socket?.close()
+        } catch (_: Exception) {
+        }
+        serverThread?.interrupt()
+        try {
+            serverThread?.join(1000)
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+        }
+        serverThread = null
+        sensorThread.quitSafely()
+        onStatus("Stopped")
+    }
+
+    private fun runLoop() {
+        try {
+            val sock = DatagramSocket(null).apply {
+                reuseAddress = true
+                broadcast = false
+                bind(InetSocketAddress(listenPort))
+            }
+            socket = sock
+            if (!running.get()) {
+                sock.close()
+                return
+            }
+            Log.i(TAG, "listening on UDP $listenPort")
+            onStatus("Listening on UDP $listenPort")
+
+            while (running.get()) {
+                val buf = ByteArray(2048)
+                val packet = DatagramPacket(buf, buf.size)
+                try {
+                    sock.receive(packet)
+                } catch (e: SocketException) {
+                    if (!running.get()) break
+                    Log.w(TAG, "receive error", e)
+                    continue
+                }
+                if (packet.length > Protocol.MAX_PACKET) {
+                    Log.w(TAG, "dropping oversized packet (${packet.length} bytes)")
+                    continue
+                }
+                val data = packet.data.copyOfRange(packet.offset, packet.offset + packet.length)
+                handlePacket(sock, data, packet.address, packet.port)
+            }
+        } catch (e: Exception) {
+            if (running.get()) {
+                Log.e(TAG, "listener failed", e)
+                onStatus("Listener error: ${e.message}")
+            }
+        } finally {
+            try {
+                socket?.close()
+            } catch (_: Exception) {
+            }
+            socket = null
+        }
+    }
+
+    private fun handlePacket(
+        sock: DatagramSocket,
+        data: ByteArray,
+        address: InetAddress,
+        port: Int,
+    ) {
+        val challenge = Protocol.parseChallenge(data)
+        if (challenge == null) {
+            Log.d(TAG, "ignoring malformed packet (${data.size} bytes)")
+            return
+        }
+        val key = Base64.encodeToString(challenge.nonce, Base64.NO_WRAP)
+        val now = SystemClock.elapsedRealtime()
+
+        synchronized(cacheLock) {
+            val cached = cachedPacket
+            if (cached != null && cachedNonceKey == key && now - cachedAtMs <= cacheTtlMs) {
+                sendPacket(sock, cached, address, port)
+                Log.d(TAG, "re-sent cached reply for ${key.take(8)}...")
+                return
+            }
+            if (capturingNonceKey != null) {
+                if (capturingNonceKey == key) {
+                    Log.d(TAG, "duplicate challenge during capture; ignoring")
+                } else {
+                    sendError(sock, challenge.nonce, "busy", address, port)
+                }
+                return
+            }
+            capturingNonceKey = key
+        }
+
+        try {
+            if (linearAccel == null && accelerometer == null) {
+                Log.w(TAG, "device has no accelerometer sensor")
+                val err = Protocol.buildError(challenge.nonce, "sensor_unavailable")
+                cacheReply(key, err)
+                sendPacket(sock, err, address, port)
+                return
+            }
+            onStatus("Capturing ${challenge.windowMs} ms (${key.take(8)}...)")
+            val deltas = captureTaps(challenge.windowMs) ?: return
+            if (deltas.size < Protocol.MIN_TAPS) {
+                val err = Protocol.buildError(challenge.nonce, "too_few_taps")
+                cacheReply(key, err)
+                sendPacket(sock, err, address, port)
+                onStatus("Too few taps (${deltas.size}); replied error")
+                return
+            }
+            val taps = if (deltas.size > Protocol.MAX_TAPS) {
+                deltas.copyOf(Protocol.MAX_TAPS)
+            } else {
+                deltas
+            }
+            val payload = Protocol.buildSignedPayload(challenge.nonce, taps)
+            val signature = DeskKnockCrypto.sign(payload)
+            val response = Protocol.buildResponse(challenge.nonce, taps, signature)
+            cacheReply(key, response)
+            sendPacket(sock, response, address, port)
+            onStatus("Signed ${taps.size} taps (${key.take(8)}...)")
+        } catch (e: Exception) {
+            Log.e(TAG, "capture/sign failed", e)
+            val err = Protocol.buildError(challenge.nonce, "internal_error")
+            cacheReply(key, err)
+            sendPacket(sock, err, address, port)
+        } finally {
+            synchronized(cacheLock) {
+                if (capturingNonceKey == key) capturingNonceKey = null
+            }
+        }
+    }
+
+    private fun captureTaps(windowMs: Int): IntArray? {
+        val accel = accelerometer
+        val linear = linearAccel
+        val useRawAccel = accel != null
+        val primary: Sensor = accel ?: linear ?: return IntArray(0)
+
+        val rawDetector = if (useRawAccel) RawImpactDetector() else null
+        val envelopeDetector = if (!useRawAccel) TapDetector() else null
+
+        val listener = object : SensorEventListener {
+            override fun onSensorChanged(event: SensorEvent) {
+                if (useRawAccel) {
+                    if (event.sensor.type == Sensor.TYPE_ACCELEROMETER) {
+                        rawDetector?.addSample(event.timestamp, event.values[2])
+                    }
+                } else {
+                    if (event.sensor.type == Sensor.TYPE_LINEAR_ACCELERATION) {
+                        synchronized(this) {
+                            envelopeDetector?.onSample(event.timestamp, event.values[2])
+                        }
+                    }
+                }
+            }
+
+            override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
+        }
+
+        val periodUs = if (useRawAccel) 2500 else SensorManager.SENSOR_DELAY_FASTEST
+        val registered = sensorManager.registerListener(listener, primary, periodUs, sensorHandler)
+        if (!registered) {
+            Log.w(TAG, "registerListener failed")
+            return IntArray(0)
+        }
+
+        var interrupted = false
+        try {
+            Thread.sleep(windowMs.toLong())
+        } catch (_: InterruptedException) {
+            interrupted = true
+        } finally {
+            sensorManager.unregisterListener(listener)
+        }
+        if (interrupted) {
+            Thread.currentThread().interrupt()
+            return null
+        }
+
+        // Drain already-queued sensor callbacks before reading the detectors.
+        val drained = CountDownLatch(1)
+        sensorHandler.post { drained.countDown() }
+        try {
+            drained.await(200, TimeUnit.MILLISECONDS)
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            return null
+        }
+
+        val deltas: IntArray = if (useRawAccel) {
+            rawDetector?.detectDeltasMs() ?: IntArray(0)
+        } else {
+            synchronized(listener) {
+                envelopeDetector?.flush()
+                envelopeDetector?.deltasMs() ?: IntArray(0)
+            }
+        }
+        Log.d(
+            TAG,
+            "capture(${if (useRawAccel) "raw400" else "linear"}): ${deltas.size} taps, " +
+                "deltas=[${deltas.joinToString(",")}]",
+        )
+        return deltas
+    }
+
+    private fun cacheReply(key: String, packet: ByteArray) {
+        synchronized(cacheLock) {
+            cachedNonceKey = key
+            cachedPacket = packet
+            cachedAtMs = SystemClock.elapsedRealtime()
+        }
+    }
+
+    private fun sendError(
+        sock: DatagramSocket,
+        nonce: ByteArray,
+        code: String,
+        address: InetAddress,
+        port: Int,
+    ) {
+        sendPacket(sock, Protocol.buildError(nonce, code), address, port)
+    }
+
+    private fun sendPacket(
+        sock: DatagramSocket,
+        packet: ByteArray,
+        address: InetAddress,
+        port: Int,
+    ) {
+        try {
+            sock.send(DatagramPacket(packet, packet.size, address, port))
+        } catch (e: Exception) {
+            Log.w(TAG, "send failed: ${e.message}")
+        }
+    }
+
+    private companion object {
+        const val TAG = "DeskKnockServer"
+    }
+}

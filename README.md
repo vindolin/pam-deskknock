@@ -1,0 +1,301 @@
+# pam_desknock
+
+`pam_desknock` is a local-first Linux PAM authentication module that unlocks a
+desktop by proving **physical co-presence** with an Android phone resting on
+the same desk. No Bluetooth pairing, cloud service, or push notifications are
+involved: both devices independently time 4–5 taps on a modifier key
+(`KEY_RIGHTCTRL` by default) and the phone signs the timing with a
+hardware-backed Android Keystore key.
+
+- **Linux** passively reads exact keydown timestamps from `/dev/input/event*`
+  via `evdev` (never grabbing the device, so normal typing and the lockscreen
+  are unaffected).
+- **Android** receives a UDP challenge, samples
+  `Sensor.TYPE_LINEAR_ACCELERATION` at `SENSOR_DELAY_FASTEST` for the capture
+  window, detects Z-axis taps with a rolling noise floor and 80 ms refractory
+  debounce, and returns the relative tap deltas signed with ECDSA P-256.
+- **Linux** verifies the pinned public key, the one-time nonce, at least 4
+  taps, exact tap count, and every relative interval within ±15 ms. On any
+  failure it returns `PAM_AUTH_ERR` or `PAM_IGNORE` so PAM falls through to
+  `pam_unix.so`.
+
+The full wire format and signing rules are in
+[`docs/protocol.md`](docs/protocol.md).
+
+## Authentication flow
+
+1. `pam_sm_authenticate()` generates a 32-byte CSPRNG nonce and sends a UDP
+   challenge to the phone's LAN IP (default port `47653`).
+2. For the 3.5 s capture window (both sides), Linux records `EV_KEY` press
+   events for the configured key and normalizes them to relative milliseconds
+   `[0, d1, d2, ...]`; Android records Z-axis vibration peaks and computes the
+   same relative delta vector.
+3. Android signs the canonical binary payload
+   `"pam_desknock/v1\n" || nonce || uint8 count || uint32_be deltas[]` using
+   `SHA256withECDSA` with a P-256 key in Android Keystore (StrongBox where
+   available) and replies over UDP.
+4. Linux checks the nonce (constant-time), verifies the DER signature against
+   the pinned public key, requires 4..`max_taps` Linux taps, and compares every
+   interval within `tolerance_ms` (default ±15 ms, inclusive). The phone may
+   report up to `max_extra_taps` (default 2) additional ring/bounce events; in
+   that case Linux searches for an ordered subset of phone events of the same
+   count as the Linux taps whose intervals all match within tolerance.
+5. On success PAM returns `PAM_SUCCESS`; proof failures return `PAM_AUTH_ERR`,
+   timeouts/unavailable phone/config errors return `PAM_IGNORE`.
+
+## Repository layout
+
+```
+include/desknock/      Public headers (protocol, config, crypto, capture, session)
+src/                   C implementation:
+  base64.c json.c      Strict canonical base64 and minimal RFC 8259 JSON parser
+  protocol.c           Challenge/response/error packets, canonical payload, tap matching
+  config.c             /etc/pam_desknock.conf parser and validation
+  crypto.c             OpenSSL EVP P-256 key loading, ECDSA sign/verify
+  capture.c            evdev scanning, EVIOCSCLOCKID, tap timestamp capture
+  session.c            UDP challenge/capture/verify state machine
+  pam_desknock.c       PAM entry points (pam_sm_authenticate, pam_sm_setcred)
+tools/
+  desknock_keygen.c    P-256 keygen for the simulator/tests
+  desknock_sim_phone.c Pocket phone simulator (replays given deltas and signs)
+  desknock_auth.c      Standalone one-shot diagnostic session (no PAM/sudo needed)
+tests/                 8 C test binaries (json, base64, protocol, config, crypto,
+                       capture, loopback session engine, PAM module dlopen)
+android/               Kotlin Android companion app (Gradle project, no runtime deps)
+etc/                   Example pam_desknock.conf and PAM stack snippet
+docs/protocol.md       Complete wire protocol and timing algorithm specification
+```
+
+## Requirements
+
+**Linux side**
+
+- C11 compiler and `make`, `pkg-config`
+- OpenSSL 3+ development headers (`openssl/evp.h`, `openssl/core_names.h`)
+- PAM development headers (`security/pam_modules.h`)
+- Linux evdev headers (`linux/input.h`)
+
+**Android side**
+
+- Android Studio or Android SDK + Gradle, JDK 17+ (built here with Gradle 8.13,
+  AGP 8.7.3, Kotlin 2.0.21, compileSdk 35, minSdk 26)
+- Device with an accelerometer exposing `TYPE_LINEAR_ACCELERATION`
+
+## Build and test (Linux)
+
+```sh
+make                       # libdesknock.a, pam_desknock.so, desknock-keygen, desknock-sim-phone, desknock-auth
+make test                  # builds and runs all 8 C test binaries (825 checks)
+```
+
+No root privileges are needed to build or run the tests. The session test
+spins up a loopback fake phone, injects evdev events through a pipe, and covers
+success, ±15 ms boundary, 16 ms mismatch, count mismatch, too few/many taps,
+bad signature, wrong key, wrong nonce, malformed packets, remote error,
+retransmission, timeout, and closed-port ICMP handling.
+
+## Install and integrate with PAM
+
+```sh
+sudo make install
+# If your distro keeps PAM modules elsewhere:
+#   Debian/Ubuntu: sudo make install PAM_MODDIR=/lib/x86_64-linux-gnu/security
+#   Arch/Fedora:   default /usr/lib/security
+```
+
+`make install` installs `pam_desknock.so`, the two CLI tools, and copies the
+example config to `/etc/pam_desknock.conf` only if it does not already exist.
+The config contains the pinned public key and is installed mode `0640`; keep
+it readable only by root (PAM modules usually run as root or setuid-root).
+
+Edit `/etc/pam_desknock.conf` (see
+[`etc/pam_desknock.conf.example`](etc/pam_desknock.conf.example)) and add the
+module to your PAM auth stack, immediately before `pam_unix.so`:
+
+```
+auth [success=1 default=ignore] pam_desknock.so conf=/etc/pam_desknock.conf
+auth required pam_unix.so try_first_pass nullok
+```
+
+See [`etc/pam.d/pam_desknock.example`](etc/pam.d/pam_desknock.example). On
+success DeskKnock skips the next module; on any failure/ignore PAM continues to
+`pam_unix.so`, so password unlock remains the fallback. The module itself does
+not need to be run as the user in the `input` group when loaded by a setuid
+root PAM service (login/greeter/sudo); if your service runs as the user, add
+that user to `input` or install a udev rule granting read access to
+`/dev/input/event*`.
+
+PAM arguments supported by `pam_desknock.so`:
+
+- `conf=/path/to/file` — override config path (default `/etc/pam_desknock.conf`)
+- `debug` — verbose logging to syslog (`LOG_AUTHPRIV`)
+- `key=value` — override any configuration option (for example `window_ms=2500`)
+
+## Android companion app
+
+The app lives in [`android/`](android/). It uses only framework APIs (no
+AndroidX or other runtime dependencies):
+
+- `DeskKnockCrypto.kt` — generates/stores a non-exportable ECDSA P-256 key in
+  Android Keystore (StrongBox where available, TEE/software fallback), exports
+  the SPKI public key as base64/PEM, signs canonical payloads with
+  `SHA256withECDSA`. The key is not user-authentication-bound so the phone can
+  answer while locked; only this app's foreground service uses it.
+- `RawImpactDetector.kt` — primary detector: samples the hardware
+  accelerometer at **400 Hz**, removes gravity with a 100 ms EMA high-pass,
+  finds |residual| extrema above 0.8 m/s², applies 130 ms non-maximum
+  suppression to keep the strongest impact per tap (rejecting ring/bounces),
+  and backdates each impact to its burst onset (first sample in the previous
+  40 ms above 30% of the peak).
+- `TapDetector.kt` — fallback envelope onset detector used only when a device
+  lacks a raw accelerometer (15 ms RMS envelope, 0.03 m/s² floor, 1.5× rise
+  ratio, 140 ms refractory).
+- `Protocol.kt` — strict v1 challenge parsing (canonical base64 nonce, window
+  clamped to 500..10000 ms), canonical signed payload builder, response/error
+  JSON builders.
+- `ChallengeServer.kt` — UDP listener on `0.0.0.0:47653`; one capture at a
+  time, duplicate-nonce deduplication and 10 s cached-response resend, sensor
+  registration on a `HandlerThread`, error replies for `too_few_taps`,
+  `sensor_unavailable`, `busy`, `internal_error`.
+- `DeskKnockService.kt` — foreground service (`connectedDevice` type) with a
+  partial wake lock so the listener and sensor work while the screen is locked;
+  notification has a Stop action.
+- `MainActivity.kt` — programmatic setup UI: start/stop listener, phone LAN IP
+  display, public key display, Copy key / Copy config snippet buttons (snippet
+  includes `phone_ip`, `phone_port`, `public_key_b64`), and key regeneration.
+
+Build it with the Android SDK:
+
+```sh
+cd android
+# Either export ANDROID_HOME=/path/to/Android/Sdk or create local.properties
+# containing sdk.dir=/path/to/Android/Sdk (gitignored).
+./gradlew assembleDebug          # or open the folder in Android Studio
+./gradlew testDebugUnitTest      # JUnit tests for TapDetector + RawImpactDetector (10 tests)
+adb install -r app/build/outputs/apk/debug/app-debug.apk
+```
+
+A debug APK built during this session is at `dist/DeskKnock-debug.apk`.
+
+## Pairing walkthrough
+
+1. Install and open the DeskKnock Android app. It generates a P-256 key in
+   Android Keystore and shows the public key.
+2. Connect the phone to the same LAN as the desktop. Note the phone's LAN IP
+   shown in the app (use a DHCP reservation or static IP so it does not change).
+3. Tap **Copy config** in the app and paste the snippet into
+   `/etc/pam_desknock.conf` on the Linux machine (or copy the key into a PEM
+   file and set `public_key_file`). Set `phone_ip` to the phone's LAN IP.
+4. Start the listener in the app (**Start listening**). Keep the notification
+   service running; disable battery optimization for DeskKnock if your phone
+   aggressively kills background apps. The phone can be locked and resting on
+   the desk.
+5. Install the PAM module and add the stack line shown above for your login
+   manager/lockscreen.
+6. Lock the desktop, press `Right Ctrl` 4–5 times at a steady rhythm on the
+   desk, and the unlock should complete with `pam_desknock`; if the phone is
+   unreachable or timing does not match, PAM falls through to the normal
+   password prompt.
+
+Firewall notes: the phone must accept inbound UDP 47653 on the LAN; Linux only
+needs outbound UDP to the phone and accepts the reply on its ephemeral source
+port.
+
+## Configuration reference
+
+Options are `key = value` lines; `#` starts a comment, unknown keys are
+rejected, and invalid values fail closed (the module falls back to password).
+
+| Key | Default | Meaning |
+|---|---|---|
+| `phone_ip` | (required) | Numeric IPv4 or IPv6 address of the phone. |
+| `phone_port` | `47653` | UDP port the phone listens on. |
+| `public_key_file` | — | PEM public key path. Set exactly one of this or `public_key_b64`. |
+| `public_key_b64` | — | Base64 SPKI DER public key (as exported by the app). |
+| `window_ms` | `3500` | Capture window in ms (100..60000 Linux side; Android accepts 500..10000). |
+| `tolerance_ms` | `15` | Inclusive max difference per relative tap interval. |
+| `min_taps` | `4` | Minimum accepted taps (4..16). |
+| `max_taps` | `8` | Maximum accepted taps (`min_taps`..16). |
+| `response_grace_ms` | `1500` | Extra wait for the signed reply after the window. |
+| `retransmit_ms` | `400` | Challenge retransmission interval inside the window. |
+| `retries` | `2` | Max retransmissions (0..5). |
+| `max_extra_taps` | `2` | Max extra phone-side ring events tolerated by interval subsequence matching (0..4). |
+| `key_code` | `KEY_RIGHTCTRL` (97) | Numeric Linux key code or common `KEY_*` name (`KEY_LEFTCTRL`, `KEY_RIGHTALT`, `KEY_F12`, …). |
+| `debug` | `false` | Verbose logging. |
+
+## Testing without a phone (simulator)
+
+`desknock-keygen` creates a P-256 key pair for the simulator/tests. In
+production the private key never leaves Android Keystore.
+
+```sh
+./build/desknock-keygen --private ./sim_private.pem --public ./sim_public.pem
+# In /etc/pam_desknock.conf (or a copy passed with conf=):
+#   phone_ip = 127.0.0.1
+#   phone_port = 47653
+#   public_key_file = /absolute/path/to/sim_public.pem
+
+./build/desknock-sim-phone --key ./sim_private.pem \
+    --deltas 0,200,420,650 --port 47653
+```
+
+For a real-device diagnostic without installing into PAM, use
+`./build/desknock-auth --conf /path/to/config` (users in the `input` group can
+read evdev). It runs one session and prints both delta vectors and the verdict.
+A live config with the paired phone's IP and public key prepared during this
+session is at `dist/desknock-live.conf`.
+
+The simulator does not sense taps; after the challenge's `window_ms` it signs
+the deltas given on the command line, mimicking an Android phone. Tap Right
+Ctrl with those intervals (or set `--deltas` to your rhythm) to exercise the
+full PAM path. `--jitter-ms N` adds random per-interval jitter to test
+tolerance boundaries, and `--once` exits after one reply. The simulator is
+also useful for a firewall/packet-path check before relying on the phone.
+
+## Security notes and limitations
+
+- **Replay protection:** every attempt uses a fresh 32-byte `RAND_bytes` nonce;
+  the nonce is inside the signed payload and compared in constant time.
+- **Authentication:** ECDSA P-256 / SHA-256 with a pinned public key. Non-P-256
+  keys and malformed DER signatures are rejected.
+- **Co-presence is probabilistic:** any phone with the key that senses a
+  matching vibration sequence can sign; the ±15 ms tolerance is the security
+  parameter separating a remote attacker from a phone on the same desk.
+- **UDP challenge is unauthenticated:** a LAN attacker can make the phone
+  sample the sensor (one capture at a time, window capped at 10 s) but cannot
+  obtain a valid signature for a nonce without the key; the Linux module ignores
+  responses with unknown nonces. Restrict the phone's UDP port to the LAN.
+- **Private key:** generated inside Android Keystore (StrongBox where
+  available), non-exportable, not user-auth-bound so locked-phone replies work.
+  Anyone with the unlocked phone and the app can answer challenges by design.
+- **No input grabbing:** the module opens evdev devices read-only without
+  `EVIOCGRAB`, so typing, lockscreen input, and other applications are
+  unaffected.
+- **Extra phone events:** the phone may report up to `max_extra_taps` (default
+  2) extra ring events; Linux still requires every one of its own tap
+  intervals to match selected phone events within the tolerance. Set
+  `max_extra_taps = 0` for strict equal-count matching.
+- **Fallback:** do not make `pam_desknock` `required` if you want password
+  fallback; use the `[success=1 default=ignore]` stack line shown above.
+- **Clock sync:** not needed; only relative intervals on each device are
+  compared.
+
+## Troubleshooting
+
+- **Always falls back to password / timeout:** verify phone IP/port, that the
+  app says “Listening”, Wi-Fi is on and on the same subnet, and the phone
+  firewall allows UDP 47653. Enable `debug` in the config and check
+  `journalctl -t pam_desknock` / `/var/log/auth.log` (LOG_AUTHPRIV).
+- **`no /dev/input/event* device supports key_code`:** ensure the keyboard
+  exposes `KEY_RIGHTCTRL` and the PAM process can read the event device
+  (usually root/setuid root; add the service user to the `input` group if
+  needed). Test with `evtest` or `sudo evtest`.
+- **Tap mismatch / too few taps:** tap firmly 4–5 times at ~200 ms intervals;
+  soft desks or thick cases attenuate vibration. The phone must lie flat on the
+  same desk surface as the keyboard. `tolerance_ms` and `max_extra_taps` are
+  configurable if your desk/keyboard coupling is noisier.
+- **Phone key changed:** after “New key” in the app, update the Linux config;
+  the old key stops working immediately.
+- **Android service stops:** disable battery optimization for DeskKnock and
+  keep the ongoing notification; Android 13+ requires notification permission
+  to display it, and Android 14+ uses the `connectedDevice` foreground type.

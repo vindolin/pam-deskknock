@@ -1,0 +1,45 @@
+# /etc/pam_desknock.conf — pam_desknock configuration
+#
+# Exactly one of public_key_file or public_key_b64 must be set.
+# The key is the ECDSA P-256 public key exported by the Android app
+# ("Copy config" in the DeskKnock app produces ready-to-paste lines).
+
+# LAN address of the paired Android phone (numeric IPv4 or IPv6).
+phone_ip = 192.168.1.50
+
+# UDP port the Android app listens on.
+phone_port = 47653
+
+# Pinned public key, either as a PEM file...
+public_key_file = /etc/pam_desknock/pubkey.pem
+# ...or as base64 SubjectPublicKeyInfo DER (what the Android app copies):
+# public_key_b64 = MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE...
+
+# Capture window shared with the phone, in milliseconds.
+window_ms = 3500
+
+# Maximum allowed difference per relative tap interval, inclusive.
+tolerance_ms = 15
+
+# Minimum and maximum number of taps accepted. At least 4 taps means 3
+# intervals. The Linux and phone tap counts must match exactly.
+min_taps = 4
+max_taps = 8
+
+# Extra time Linux waits for the signed response after the capture window.
+response_grace_ms = 1500
+
+# Initial challenge retransmission schedule (while still inside the window).
+# Set retries = 0 to disable retransmission.
+retransmit_ms = 400
+retries = 2
+
+# Extra phone-side ring/bounce events tolerated when interval-matching
+# (0 = require exact equal tap counts).
+max_extra_taps = 2
+
+# Linux evdev key to tap: numeric key code or a common KEY_* name.
+key_code = KEY_RIGHTCTRL
+
+# Verbose logging to syslog (or stderr for the tools).
+debug = false
