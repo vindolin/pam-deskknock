@@ -14,18 +14,24 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.util.TypedValue
+import android.view.WindowInsets
 import android.widget.Button
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import java.net.Inet4Address
 import java.net.NetworkInterface
+import kotlin.math.roundToInt
 
 class MainActivity : Activity() {
     private lateinit var statusView: TextView
     private lateinit var infoView: TextView
     private lateinit var keyView: TextView
+    private lateinit var startButton: Button
+    private lateinit var stopButton: Button
     private var keyInfo: DeskKnockCrypto.PublicKeyInfo? = null
 
     private val handler = Handler(Looper.getMainLooper())
@@ -38,57 +44,102 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        val pixelFont = resources.getFont(R.font.press_start_2p)
+        val pixelFontBold = Typeface.create(pixelFont, Typeface.BOLD)
 
+        val baseLeft = dp(20)
+        val baseTop = dp(16)
+        val baseRight = dp(20)
+        val baseBottom = dp(24)
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(24), dp(20), dp(24))
+            setPadding(baseLeft, baseTop, baseRight, baseBottom)
+            setOnApplyWindowInsetsListener { view, insets ->
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    val bars = insets.getInsets(
+                        WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout()
+                    )
+                    view.setPadding(
+                        baseLeft + bars.left,
+                        baseTop + bars.top,
+                        baseRight + bars.right,
+                        baseBottom + bars.bottom,
+                    )
+                } else {
+                    @Suppress("DEPRECATION")
+                    view.setPadding(
+                        baseLeft + insets.systemWindowInsetLeft,
+                        baseTop + insets.systemWindowInsetTop,
+                        baseRight + insets.systemWindowInsetRight,
+                        baseBottom + insets.systemWindowInsetBottom,
+                    )
+                }
+                insets
+            }
         }
 
-        root.addView(TextView(this).apply {
-            text = "DeskKnock"
-            textSize = 28f
-            setTypeface(typeface, Typeface.BOLD)
-        })
+        root.addView(ImageView(this).apply {
+            setImageResource(R.drawable.banner)
+            contentDescription = "DeskKnock"
+            adjustViewBounds = true
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            setPadding(0, 0, 0, dp(8))
+        }, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+        ))
         root.addView(TextView(this).apply {
             text = "Unlock your Linux desktop by tapping a key on the desk while this phone senses the vibration."
-            textSize = 14f
+            setPixelFontSize(9f)
+            typeface = pixelFont
             setPadding(0, dp(4), 0, dp(16))
         })
 
         statusView = TextView(this).apply {
-            textSize = 16f
-            setTypeface(typeface, Typeface.BOLD)
+            setPixelFontSize(12f)
+            typeface = pixelFontBold
         }
         root.addView(statusView)
         infoView = TextView(this).apply {
-            textSize = 13f
+            setPixelFontSize(9f)
+            typeface = pixelFont
             setPadding(0, dp(4), 0, dp(12))
             setTextIsSelectable(true)
         }
         root.addView(infoView)
 
         val buttonRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        val startButton = Button(this).apply {
+        startButton = Button(this).apply {
             text = "Start listening"
+            setPixelFontSize(9f)
+            typeface = pixelFont
+            stylePixelButton(R.drawable.btn_pixel_green)
             setOnClickListener { startListener() }
         }
-        val stopButton = Button(this).apply {
+        stopButton = Button(this).apply {
             text = "Stop"
+            setPixelFontSize(9f)
+            typeface = pixelFont
+            stylePixelButton(R.drawable.btn_pixel_red)
             setOnClickListener { stopListener() }
         }
-        buttonRow.addView(startButton, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-        buttonRow.addView(stopButton, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        fun weightedWithMargins(weight: Float, marginDp: Int) =
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, weight).apply {
+                setMargins(dp(marginDp), 0, dp(marginDp), 0)
+            }
+        buttonRow.addView(startButton, weightedWithMargins(1f, 6))
+        buttonRow.addView(stopButton, weightedWithMargins(1f, 6))
         root.addView(buttonRow)
 
         root.addView(TextView(this).apply {
             text = "Public key for /etc/pam_desknock.conf (public_key_b64)"
-            textSize = 14f
-            setTypeface(typeface, Typeface.BOLD)
+            setPixelFontSize(12f)
+            typeface = pixelFontBold
             setPadding(0, dp(20), 0, dp(6))
         })
         keyView = TextView(this).apply {
-            typeface = Typeface.MONOSPACE
-            textSize = 11f
+            typeface = pixelFont
+            setPixelFontSize(9f)
             setTextIsSelectable(true)
             setPadding(dp(10), dp(10), dp(10), dp(10))
             setBackgroundColor(Color.parseColor("#EEEEEE"))
@@ -100,28 +151,40 @@ class MainActivity : Activity() {
         val keyButtons = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         val copyKeyButton = Button(this).apply {
             text = "Copy key"
+            setPixelFontSize(9f)
+            typeface = pixelFont
+            stylePixelButton(R.drawable.btn_pixel_blue)
             setOnClickListener { copyKeyInfo(asConfig = false) }
         }
         val copyConfigButton = Button(this).apply {
             text = "Copy config"
+            setPixelFontSize(9f)
+            typeface = pixelFont
+            stylePixelButton(R.drawable.btn_pixel_purple)
             setOnClickListener { copyKeyInfo(asConfig = true) }
         }
         val regenButton = Button(this).apply {
             text = "New key"
+            setPixelFontSize(9f)
+            typeface = pixelFont
+            stylePixelButton(R.drawable.btn_pixel_yellow)
             setOnClickListener { confirmRegenerate() }
         }
-        keyButtons.addView(copyKeyButton, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-        keyButtons.addView(copyConfigButton, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-        keyButtons.addView(regenButton, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        keyButtons.addView(copyKeyButton, weightedWithMargins(1f, 4))
+        keyButtons.addView(copyConfigButton, weightedWithMargins(1f, 4))
+        keyButtons.addView(regenButton, weightedWithMargins(1f, 4))
         root.addView(keyButtons)
 
         root.addView(TextView(this).apply {
             text = "Keep the service running while the phone is locked. Linux sends a UDP challenge to this phone's LAN IP on port ${Protocol.DEFAULT_PORT}; the phone captures Z-axis vibration for the requested window and signs the tap timing with its P-256 Keystore key."
-            textSize = 12f
+            setPixelFontSize(9f)
+            typeface = pixelFont
             setPadding(0, dp(12), 0, 0)
         })
 
         setContentView(ScrollView(this).apply { addView(root) })
+        root.requestApplyInsets()
+        refreshStatus()
 
         if (Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
@@ -154,12 +217,16 @@ class MainActivity : Activity() {
     }
 
     private fun startListener() {
+        startButton.isEnabled = false
+        stopButton.isEnabled = true
         val intent = Intent(this, DeskKnockService::class.java)
             .setAction(DeskKnockService.ACTION_START)
         startForegroundService(intent)
     }
 
     private fun stopListener() {
+        startButton.isEnabled = true
+        stopButton.isEnabled = false
         val intent = Intent(this, DeskKnockService::class.java)
             .setAction(DeskKnockService.ACTION_STOP)
         startService(intent)
@@ -177,8 +244,13 @@ class MainActivity : Activity() {
         } else {
             "stopped"
         }
+        val running = DeskKnockService.running
         infoView.text = "Phone LAN IP: $ipText\nUDP port: ${Protocol.DEFAULT_PORT}\nService: $serviceText"
-        statusView.text = if (DeskKnockService.running) "Listening" else "Stopped"
+        statusView.text = if (running) "Listening" else "Stopped"
+        if (::startButton.isInitialized) {
+            startButton.isEnabled = !running
+            stopButton.isEnabled = running
+        }
     }
 
     private fun showKey(info: DeskKnockCrypto.PublicKeyInfo) {
@@ -259,6 +331,30 @@ class MainActivity : Activity() {
 
     private fun toast(message: String) {
         Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+    }
+
+    private fun TextView.setPixelFontSize(sp: Float) {
+        // Press Start 2P is an 8x8 pixel-grid font; snap the physical pixel
+        // size to a multiple of 8 so each font pixel maps to an integer
+        // number of device pixels instead of being fractionally scaled.
+        val scaled = sp * resources.displayMetrics.scaledDensity
+        val gridUnits = (scaled / 8f).roundToInt().coerceAtLeast(1)
+        setTextSize(TypedValue.COMPLEX_UNIT_PX, (gridUnits * 8).toFloat())
+        // Add two design pixels of leading per line (kept integral).
+        setLineSpacing((gridUnits * 2).toFloat(), 1f)
+        paint.isSubpixelText = false
+    }
+
+    private fun Button.stylePixelButton(backgroundRes: Int) {
+        setBackgroundResource(backgroundRes)
+        setTextColor(getColorStateList(R.color.btn_pixel_text))
+        stateListAnimator = null
+        elevation = 0f
+        isAllCaps = true
+        minHeight = 0
+        minimumHeight = 0
+        setPadding(dp(4), 0, dp(4), 0)
+        includeFontPadding = false
     }
 
     private fun dp(value: Int): Int =
