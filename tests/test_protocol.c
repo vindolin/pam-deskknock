@@ -136,17 +136,21 @@ static void test_signed_payload(void)
     uint8_t buf[128];
     size_t len = 0;
     CHECK(dk_signed_payload(nonce, deltas, 3, buf, sizeof(buf), &len) == 0);
-    CHECK_UINT_EQ(len, 16 + 32 + 1 + 12);
-    CHECK(memcmp(buf, DK_SIGN_DOMAIN, DK_SIGN_DOMAIN_LEN) == 0);
-    CHECK(memcmp(buf + 16, nonce, 32) == 0);
-    CHECK_UINT_EQ(buf[48], 3);
-    CHECK(buf[49] == 0 && buf[50] == 0 && buf[51] == 0 && buf[52] == 0);
-    CHECK(buf[53] == 0x01 && buf[54] == 0x02 && buf[55] == 0x03 &&
-          buf[56] == 0x04);
-    CHECK(buf[57] == 0 && buf[58] == 0 && buf[59] == 0x04 &&
-          buf[60] == 0xd2);
+    const size_t dlen = DK_SIGN_DOMAIN_LEN;
+    CHECK_UINT_EQ(dlen, 17);
+    CHECK_UINT_EQ(len, dlen + 32 + 1 + 12);
+    CHECK(memcmp(buf, DK_SIGN_DOMAIN, dlen) == 0);
+    CHECK(memcmp(buf, "pam_deskknock/v1\n", 17) == 0);
+    CHECK(memcmp(buf + dlen, nonce, 32) == 0);
+    CHECK_UINT_EQ(buf[dlen + 32], 3);
+    CHECK(buf[dlen + 33] == 0 && buf[dlen + 34] == 0 &&
+          buf[dlen + 35] == 0 && buf[dlen + 36] == 0);
+    CHECK(buf[dlen + 37] == 0x01 && buf[dlen + 38] == 0x02 &&
+          buf[dlen + 39] == 0x03 && buf[dlen + 40] == 0x04);
+    CHECK(buf[dlen + 41] == 0 && buf[dlen + 42] == 0 &&
+          buf[dlen + 43] == 0x04 && buf[dlen + 44] == 0xd2);
     CHECK(dk_signed_payload(nonce, deltas, 0, buf, sizeof(buf), &len) != 0);
-    CHECK(dk_signed_payload(nonce, deltas, 3, buf, 60, &len) != 0);
+    CHECK(dk_signed_payload(nonce, deltas, 3, buf, 61, &len) != 0);
 }
 
 static void test_match(void)

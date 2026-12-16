@@ -116,13 +116,13 @@ binary byte string and sign/verify that with **ECDSA P-256 + SHA-256**:
 
 | Offset | Length | Contents |
 |---|---|---|
-| 0 | 16 | ASCII domain separator `pam_deskknock/v1\n` (includes trailing LF) |
-| 16 | 32 | Raw challenge nonce bytes |
-| 48 | 1 | Tap count `n` as an unsigned byte (1..16) |
-| 49 | 4·n | Tap deltas as big-endian unsigned 32-bit integers (`deltas_ms[0..n-1]`) |
+| 0 | 17 | ASCII domain separator `pam_deskknock/v1\n` (includes trailing LF) |
+| 17 | 32 | Raw challenge nonce bytes |
+| 49 | 1 | Tap count `n` as an unsigned byte (1..16) |
+| 50 | 4·n | Tap deltas as big-endian unsigned 32-bit integers (`deltas_ms[0..n-1]`) |
 
-Total length is `49 + 4n` bytes (65 bytes for 4 taps, 69 for 5 taps, up to
-113 bytes). `deltas_ms[0]` is always `0`.
+Total length is `50 + 4n` bytes (66 bytes for 4 taps, 70 for 5 taps, up to
+114 bytes). `deltas_ms[0]` is always `0`.
 
 - **Android** keeps the private key in Android Keystore (ECDSA P-256,
   StrongBox where available) and signs with `SHA256withECDSA`, producing DER.
@@ -133,7 +133,7 @@ Total length is `49 + 4n` bytes (65 bytes for 4 taps, 69 for 5 taps, up to
 Example for `nonce = 00 01 ... 1f` and deltas `[0, 214, 431, 655]`:
 
 ```
-70 61 6d 5f 64 65 73 6b 6e 6f 63 6b 2f 76 31 0a   "pam_deskknock/v1\n"
+70 61 6d 5f 64 65 73 6b 6b 6e 6f 63 6b 2f 76 31 0a   "pam_deskknock/v1\n"
 00 01 02 ... 1f                                    nonce[32]
 04                                                 tap count
 00 00 00 00  00 00 00 d6  00 00 01 af  00 00 02 8f  deltas (BE)

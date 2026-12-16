@@ -27,7 +27,7 @@
 
 /* Domain separator prepended to every signed payload. */
 #define DK_SIGN_DOMAIN "pam_deskknock/v1\n"
-#define DK_SIGN_DOMAIN_LEN 16
+#define DK_SIGN_DOMAIN_LEN (sizeof(DK_SIGN_DOMAIN) - 1U)
 
 /* ECDSA P-256 DER signatures are at most 72 bytes; keep headroom. */
 #define DK_MAX_SIG_LEN 128
