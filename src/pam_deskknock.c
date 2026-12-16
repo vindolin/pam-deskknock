@@ -31,8 +31,11 @@ static void pam_log_handler(int level, const char *msg)
 typedef struct {
     pam_handle_t *pamh;
     int enabled;
-    uint32_t last_sec;
+    int have_last;
+    uint32_t last_ms;
 } pam_countdown_t;
+
+#define PAM_PROGRESS_BAR_WIDTH 20
 
 static void pam_countdown_cb(void *user, uint32_t elapsed_ms,
                              uint32_t window_ms)
@@ -40,12 +43,28 @@ static void pam_countdown_cb(void *user, uint32_t elapsed_ms,
     pam_countdown_t *cd = user;
     if (!cd->enabled)
         return;
-    uint32_t remaining = elapsed_ms < window_ms ? window_ms - elapsed_ms : 0;
-    uint32_t sec = remaining / 1000;
-    if (sec == 0 || sec == cd->last_sec)
+    uint32_t elapsed = elapsed_ms > window_ms ? window_ms : elapsed_ms;
+    if (cd->have_last && elapsed == cd->last_ms)
         return;
-    cd->last_sec = sec;
-    if (pam_info(cd->pamh, "%u...", sec) != PAM_SUCCESS)
+    cd->have_last = 1;
+    cd->last_ms = elapsed;
+
+    uint32_t filled = window_ms
+        ? (uint32_t)(((uint64_t)elapsed * PAM_PROGRESS_BAR_WIDTH +
+                      window_ms - 1) / window_ms)
+        : PAM_PROGRESS_BAR_WIDTH;
+    if (filled > PAM_PROGRESS_BAR_WIDTH)
+        filled = PAM_PROGRESS_BAR_WIDTH;
+    char bar[PAM_PROGRESS_BAR_WIDTH + 1];
+    for (uint32_t i = 0; i < PAM_PROGRESS_BAR_WIDTH; i++)
+        bar[i] = i < filled ? '#' : '-';
+    bar[PAM_PROGRESS_BAR_WIDTH] = '\0';
+    uint32_t pct = window_ms
+        ? (uint32_t)(((uint64_t)elapsed * 100 + window_ms - 1) / window_ms)
+        : 100;
+    if (pct > 100)
+        pct = 100;
+    if (pam_info(cd->pamh, "[%s] %u%%", bar, (unsigned)pct) != PAM_SUCCESS)
         cd->enabled = 0;
 }
 
@@ -154,10 +173,11 @@ PAM_DESKKNOCK_EXPORT int pam_sm_authenticate(pam_handle_t *pamh, int flags,
     pam_countdown_t countdown = {
         .pamh = pamh,
         .enabled = 1,
-        .last_sec = 0,
+        .have_last = 0,
+        .last_ms = 0,
     };
-    if (pam_info(pamh, "who's there?") != PAM_SUCCESS) {
-        dk_log(DK_LOG_DEBUG, "pam_info(\"who's there?\") was not delivered");
+    if (pam_info(pamh, "Knock, Knock Who's There?") != PAM_SUCCESS) {
+        dk_log(DK_LOG_DEBUG, "pam_info(\"Knock, Knock Who's There?\") was not delivered");
         countdown.enabled = 0;
     }
 
