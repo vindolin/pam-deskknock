@@ -28,6 +28,27 @@ static void pam_log_handler(int level, const char *msg)
     syslog(LOG_AUTHPRIV | prio, "%s", msg);
 }
 
+typedef struct {
+    pam_handle_t *pamh;
+    int enabled;
+    uint32_t last_sec;
+} pam_countdown_t;
+
+static void pam_countdown_cb(void *user, uint32_t elapsed_ms,
+                             uint32_t window_ms)
+{
+    pam_countdown_t *cd = user;
+    if (!cd->enabled)
+        return;
+    uint32_t remaining = elapsed_ms < window_ms ? window_ms - elapsed_ms : 0;
+    uint32_t sec = remaining / 1000;
+    if (sec == 0 || sec == cd->last_sec)
+        return;
+    cd->last_sec = sec;
+    if (pam_info(cd->pamh, "%u...", sec) != PAM_SUCCESS)
+        cd->enabled = 0;
+}
+
 static int split_arg(const char *arg, const char **key, size_t *key_len,
                      const char **val)
 {
@@ -130,11 +151,19 @@ PAM_DESKNOCK_EXPORT int pam_sm_authenticate(pam_handle_t *pamh, int flags,
     /* Show a visible prompt in the PAM conversation while taps are captured.
      * Some display managers/lockscreens ignore PAM_TEXT_INFO, but terminals
      * (sudo, login, su, TTY) display it. */
-    if (pam_info(pamh, "who's there?") != PAM_SUCCESS)
+    pam_countdown_t countdown = {
+        .pamh = pamh,
+        .enabled = 1,
+        .last_sec = 0,
+    };
+    if (pam_info(pamh, "who's there?") != PAM_SUCCESS) {
         dk_log(DK_LOG_DEBUG, "pam_info(\"who's there?\") was not delivered");
+        countdown.enabled = 0;
+    }
 
     dk_session_result_t res;
-    if (dk_session_run(&cfg, cap, &res, cfg.debug) != 0) {
+    if (dk_session_run_ex(&cfg, cap, &res, cfg.debug, pam_countdown_cb,
+                          &countdown) != 0) {
         dk_capture_free(cap);
         goto out;
     }

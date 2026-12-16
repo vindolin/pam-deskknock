@@ -132,8 +132,9 @@ static int open_udp_socket(const dk_config_t *cfg, int *sock_out,
     return 0;
 }
 
-int dk_session_run(const dk_config_t *cfg, dk_capture_t *cap,
-                   dk_session_result_t *res, int debug)
+int dk_session_run_ex(const dk_config_t *cfg, dk_capture_t *cap,
+                      dk_session_result_t *res, int debug,
+                      dk_progress_fn progress, void *user)
 {
     if (!cfg || !cap || !res)
         return -1;
@@ -195,6 +196,10 @@ int dk_session_run(const dk_config_t *cfg, dk_capture_t *cap,
     dk_log(DK_LOG_DEBUG, "challenge sent to %s:%u, window %u ms",
            cfg->phone_ip, cfg->phone_port, cfg->window_ms);
 
+    uint32_t last_progress_sec = 0;
+    if (progress)
+        progress(user, 0, cfg->window_ms);
+
     int got_response = 0;
     int got_remote_error = 0;
     char remote_error[32] = { 0 };
@@ -252,6 +257,11 @@ int dk_session_run(const dk_config_t *cfg, dk_capture_t *cap,
             wake = capture_end;
         if (next_retry < wake)
             wake = next_retry;
+        if (progress) {
+            uint64_t next_tick = start + (uint64_t)(last_progress_sec + 1) * 1000ULL;
+            if (next_tick <= capture_end && next_tick < wake)
+                wake = next_tick;
+        }
         int timeout_ms;
         if (wake <= now)
             timeout_ms = 0;
@@ -270,6 +280,15 @@ int dk_session_run(const dk_config_t *cfg, dk_capture_t *cap,
         }
 
         now = mono_ms();
+        if (progress) {
+            for (;;) {
+                uint64_t next_tick = start + (uint64_t)(last_progress_sec + 1) * 1000ULL;
+                if (next_tick > now || next_tick > capture_end)
+                    break;
+                last_progress_sec++;
+                progress(user, last_progress_sec * 1000u, cfg->window_ms);
+            }
+        }
         if (pr > 0) {
             for (size_t i = 0; i < nfds; i++) {
                 if (pfds[i].fd < 0)
@@ -445,4 +464,10 @@ int dk_session_run(const dk_config_t *cfg, dk_capture_t *cap,
     EVP_PKEY_free(pubkey);
     close(sock);
     return 0;
+}
+
+int dk_session_run(const dk_config_t *cfg, dk_capture_t *cap,
+                   dk_session_result_t *res, int debug)
+{
+    return dk_session_run_ex(cfg, cap, res, debug, NULL, NULL);
 }
