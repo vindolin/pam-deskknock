@@ -70,9 +70,11 @@ tools/
   deskknock_setup.c     ncurses setup wizard: preflight, phone/key dialogs,
                        options menu, live-test progress, PAM diff preview,
                        apply/backup/restore (line fallback for non-TTY/--no-tui)
-tests/                 8 C test binaries (json, base64, protocol, config, crypto,
-                       capture, loopback session engine, PAM module dlopen)
-android/               Kotlin Android companion app (Gradle project, no runtime deps)
+tests/                 9 C test binaries (json, base64, protocol, config, crypto,
+                       capture, loopback session engine, PAM module dlopen,
+                       pairing protocol)
+android/               Kotlin Android companion app (Gradle project; ZXing core
+                       used only for QR scanning)
 etc/                   Example pam_deskknock.conf and PAM stack snippet
 docs/protocol.md       Complete wire protocol and timing algorithm specification
 ```
@@ -101,7 +103,7 @@ docs/protocol.md       Complete wire protocol and timing algorithm specification
 
 ```sh
 make                       # libdeskknock.a, pam_deskknock.so, keygen, sim-phone, auth, setup
-make test                  # 8 C test binaries (825 checks) + setup fixture & PTY TUI tests
+make test                  # 9 C test binaries (952 checks) + setup fixture & PTY TUI tests
 ```
 
 No root privileges are needed to build or run the tests. The session test
@@ -150,8 +152,9 @@ PAM arguments supported by `pam_deskknock.so`:
 
 ## Android companion app
 
-The app lives in [`android/`](android/). It uses only framework APIs (no
-AndroidX or other runtime dependencies):
+The app lives in [`android/`](android/). It uses framework APIs plus
+`com.google.zxing:core` for QR scanning (no AndroidX or other runtime
+dependencies):
 
 - `DeskKnockCrypto.kt` — generates/stores a non-exportable ECDSA P-256 key in
   Android Keystore (StrongBox where available, TEE/software fallback), exports
@@ -169,13 +172,14 @@ AndroidX or other runtime dependencies):
   ratio, 140 ms refractory).
 - `Protocol.kt` — strict v1 challenge parsing (canonical base64 nonce, window
   clamped to 500..5000 ms), canonical signed payload builder, response/error
-  JSON builders.
+  JSON builders, and QR pairing parsing/payload/response builders.
 - `ChallengeServer.kt` — UDP listener on `0.0.0.0:47653`; one capture at a
   time, duplicate-nonce deduplication and 10 s cached-response resend, sensor
   registration on a `HandlerThread`, error replies for `too_few_taps`,
   `sensor_unavailable`, `busy`, `internal_error`. Captures are rate-limited
-  (per source and globally, with a post-capture gap) and an optional allowed
-  Linux host IP can be configured in the app to ignore other LAN peers.
+  (per source and globally, with a post-capture gap) and optional allowed
+  Linux host IP(s) (comma-separated) can be configured in the app to ignore
+  other LAN peers.
 - `DeskKnockService.kt` — foreground service (`connectedDevice` type) with a
   partial wake lock so the listener and sensor work while the screen is locked;
   notification has a Stop action. Starting the listener persists an auto-start
@@ -211,7 +215,9 @@ A debug APK built during this session is at `dist/DeskKnock-debug.apk`.
 ## Pairing walkthrough
 
 1. Install and open the DeskKnock Android app. It generates a P-256 key in
-   Android Keystore and shows the public key.
+   Android Keystore. The main screen prioritises **Pair with Linux**; the
+   public key, fingerprint, **Copy config**, **New key**, and allowlist
+   controls are under **Advanced ▾**.
 2. Connect the phone to the same LAN as the desktop. Note the phone's LAN IP
    shown in the app (use a DHCP reservation or static IP so it does not change).
 3. **Pair via QR (recommended):** on the Linux machine run
@@ -221,11 +227,13 @@ A debug APK built during this session is at `dist/DeskKnock-debug.apk`.
    Keystore key, the Linux tool verifies it, prints/writes `phone_ip`,
    `phone_port`, and `public_key_b64` to `/etc/pam_deskknock.conf`, and the
    phone adds the Linux host IP to its allowed-peer list.
-   Alternatively, tap **Copy config** in the app and paste the snippet into
-   `/etc/pam_deskknock.conf` manually. If you use mDNS discovery, compare the
-   key fingerprint shown by the wizard with the one under the public key in
-   the app and confirm only if they match exactly. On a shared LAN, also set
-   the Linux host IP(s) as the allowed peers in the app.
+   Alternatively, open **Advanced ▾** in the app, tap **Copy config**, and
+   paste the snippet into `/etc/pam_deskknock.conf` manually. If you use mDNS
+   discovery, compare the key fingerprint shown by the wizard with the
+   fingerprint in the app's pairing dialog or Advanced section and confirm
+   only if they match exactly. On a shared LAN, also set the Linux host IP(s)
+   as the allowed peers in the app (QR pairing adds the Linux IP
+   automatically).
    **Firewall note for QR pairing:** the phone sends an unsolicited inbound UDP
    packet to the Linux pairing port (unlike normal authentication, where Linux
    initiates outbound UDP and the reply is conntrack-allowed). If a host
@@ -234,7 +242,7 @@ A debug APK built during this session is at `dist/DeskKnock-debug.apk`.
    by `sudo ufw reload` (ufw may not apply a new rule to the active ruleset
    until reloaded); remove the temporary rule afterwards if desired. The
    pairing port defaults to UDP 47654 and can be changed with `--pair-port`.
-4. Start the listener in the app (**Start listening**). Keep the notification
+4. Start the listener in the app (**Start**). Keep the notification
    service running; disable battery optimization for DeskKnock if your phone
    aggressively kills background apps. The phone can be locked and resting on
    the desk.

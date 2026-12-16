@@ -25,7 +25,7 @@ LIB_OBJS := $(LIB_SRCS:src/%.c=$(BUILD)/%.o)
 PAM_OBJ := $(BUILD)/pam_deskknock.o
 TOOLS := $(BUILD)/deskknock-keygen $(BUILD)/deskknock-sim-phone $(BUILD)/deskknock-auth $(BUILD)/deskknock-setup
 TEST_NAMES := test_json test_base64 test_protocol test_config test_crypto \
-              test_capture test_session test_pam_load
+              test_capture test_session test_pam_load test_pair
 TEST_BINS := $(addprefix $(BUILD)/,$(TEST_NAMES))
 
 PAM_MODDIR ?= /usr/lib/security

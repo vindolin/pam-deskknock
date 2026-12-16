@@ -1,8 +1,9 @@
 # /etc/pam_deskknock.conf — pam_deskknock configuration
 #
 # Exactly one of public_key_file or public_key_b64 must be set.
-# The key is the ECDSA P-256 public key exported by the Android app
-# ("Copy config" in the DeskKnock app produces ready-to-paste lines).
+# The key is the ECDSA P-256 public key exported by the Android app.
+# "deskknock-setup --pair" writes this config automatically via QR pairing;
+# manually, open Advanced in the app and use "Copy config".
 
 # LAN address of the paired Android phone (numeric IPv4 or IPv6).
 phone_ip = 192.168.1.50
@@ -22,7 +23,8 @@ window_ms = 3500
 tolerance_ms = 15
 
 # Minimum and maximum number of taps accepted. At least 4 taps means 3
-# intervals. The Linux and phone tap counts must match exactly.
+# intervals. Phone events may exceed Linux taps by up to max_extra_taps
+# (set max_extra_taps = 0 to require exact equal counts).
 min_taps = 4
 max_taps = 8
 

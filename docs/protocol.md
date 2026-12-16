@@ -31,7 +31,7 @@ formats below complete that draft.
 | `v` | integer | Must be `1`. |
 | `type` | string | Must be `"challenge"`. |
 | `nonce` | string | Base64 of exactly 32 bytes from a CSPRNG (`RAND_bytes`). Fresh for every authentication attempt. |
-| `window_ms` | integer | Capture window in milliseconds. Linux default `3500` (config validation enforces `500..5000`). The Android app accepts `500..5000` and ignores challenges outside that range; it also rate-limits capture starts per source and globally, enforces a minimum gap between captures, and optionally only accepts challenges from a configured Linux host IP. |
+| `window_ms` | integer | Capture window in milliseconds. Linux default `3500` (config validation enforces `500..5000`). The Android app accepts `500..5000` and ignores challenges outside that range; it also rate-limits capture starts per source and globally, enforces a minimum gap between captures, and optionally only accepts challenges from configured Linux host IP(s). |
 
 Linux sends the challenge once immediately, then retransmits it at most
 `retries` times (default 2) every `retransmit_ms` (default 400 ms) while still
@@ -88,8 +88,9 @@ the advertisement.
 
 ## 2b. QR pairing (optional onboarding)
 
-`deskknock-setup --pair` creates a one-time pairing session: it binds an
-ephemeral UDP port, generates a random 32-byte nonce, and displays this text
+`deskknock-setup --pair` creates a one-time pairing session: it binds UDP
+port 47654 (override with `--pair-port`), generates a random 32-byte nonce,
+and displays this text
 as a QR code:
 
 ```
