@@ -1,6 +1,10 @@
 # pam_desknock
 
-`pam_desknock` is a local-first Linux PAM authentication module that unlocks a 
+<p align="center">
+  <img src="docs/screenshot.png" alt="DeskKnock Android app" width="320">
+</p>
+
+`pam_desknock` is a local-first Linux PAM authentication module that unlocks a
 desktop by proving **physical co-presence** with an Android phone resting on
 the same desk. No Bluetooth pairing, cloud service, or push notifications are
 involved: both devices independently time 4–5 taps on a modifier key
@@ -21,10 +25,6 @@ hardware-backed Android Keystore key.
 
 The full wire format and signing rules are in
 [`docs/protocol.md`](docs/protocol.md).
-
-<p align="center">
-  <img src="docs/screenshot.png" alt="DeskKnock Android app" width="320">
-</p>
 
 ## Authentication flow
 
