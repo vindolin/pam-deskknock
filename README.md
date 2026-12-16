@@ -1,7 +1,7 @@
 # pam_desknock
 
 <p align="center">
-  <img src="docs/screenshot.png" alt="DeskKnock Android app" width="320">
+  <img src="docs/screenshot.png?v=2" alt="DeskKnock Android app" width="320">
 </p>
 
 `pam_desknock` is a local-first Linux PAM authentication module that unlocks a
