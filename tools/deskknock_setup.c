@@ -826,23 +826,32 @@ static int copy_file_bytes(const char *src, const char *dst, char *err,
     return rc;
 }
 
-static void backup_path_abs(const char *in, char *out, size_t cap)
+static int backup_path_abs(const char *in, char *out, size_t cap)
 {
+    if (!in || !out || cap == 0)
+        return -1;
     char rp[PATH_MAX];
+    const char *src = in;
     if (realpath(in, rp) != NULL) {
-        snprintf(out, cap, "%s", rp);
-        return;
+        src = rp;
+    } else if (in[0] != '/') {
+        char cwd[PATH_MAX];
+        if (getcwd(cwd, sizeof(cwd)) == NULL)
+            return -1;
+        size_t clen = strlen(cwd);
+        size_t ilen = strlen(in);
+        if (clen + 1 + ilen >= cap)
+            return -1;
+        memcpy(out, cwd, clen);
+        out[clen] = '/';
+        memcpy(out + clen + 1, in, ilen + 1);
+        return 0;
     }
-    if (in[0] == '/') {
-        snprintf(out, cap, "%s", in);
-        return;
-    }
-    char cwd[PATH_MAX];
-    if (getcwd(cwd, sizeof(cwd)) != NULL) {
-        snprintf(out, cap, "%s/%s", cwd, in);
-        return;
-    }
-    snprintf(out, cap, "%s", in);
+    size_t len = strlen(src);
+    if (len >= cap)
+        return -1;
+    memcpy(out, src, len + 1);
+    return 0;
 }
 
 static int create_backup(const char *backup_root, const char *pam_path,
@@ -884,7 +893,10 @@ static int create_backup(const char *backup_root, const char *pam_path,
         return -1;
     snprintf(info->dir, sizeof(info->dir), "%s", dir);
 
-    backup_path_abs(pam_path, info->pam_path, sizeof(info->pam_path));
+    if (backup_path_abs(pam_path, info->pam_path, sizeof(info->pam_path)) != 0) {
+        snprintf(err, errlen, "PAM path too long: %.200s", pam_path);
+        return -1;
+    }
     struct stat st;
     if (stat(pam_path, &st) == 0) {
         info->pam_existed = 1;
@@ -896,7 +908,11 @@ static int create_backup(const char *backup_root, const char *pam_path,
         if (copy_file_bytes(pam_path, dst, err, errlen) != 0)
             return -1;
     }
-    backup_path_abs(config_path, info->config_path, sizeof(info->config_path));
+    if (backup_path_abs(config_path, info->config_path,
+                        sizeof(info->config_path)) != 0) {
+        snprintf(err, errlen, "config path too long: %.200s", config_path);
+        return -1;
+    }
     if (stat(config_path, &st) == 0) {
         info->config_existed = 1;
         info->config_mode = st.st_mode & 07777;
