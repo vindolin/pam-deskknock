@@ -188,10 +188,10 @@ AndroidX or other runtime dependencies):
   so the Linux setup wizard can discover the phone and its key automatically.
   If you generate a new key, Stop and Start listening again to re-advertise it.
 - `MainActivity.kt` — programmatic setup UI: start/stop listener, phone LAN IP
-  display, public key display, fingerprint, Copy key / Copy config snippet
-  buttons (snippet includes `phone_ip`, `phone_port`, `public_key_b64`), key
-  regeneration, multi-host Linux IP allowlist, and **Pair with Linux** QR
-  scanning.
+  display, and **Pair with Linux** QR scanning as the primary action. The
+  public key, fingerprint, Copy key / Copy config snippet buttons, key
+  regeneration, and multi-host Linux IP allowlist live in a collapsed
+  **Advanced** section.
 - `QrScanActivity.kt` — one-time camera QR scanner (Camera2 + ZXing core) used
   to import a Linux pairing QR and send back the signed pairing response.
 

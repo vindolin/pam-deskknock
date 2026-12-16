@@ -21,6 +21,7 @@ import android.text.style.ForegroundColorSpan
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
+import android.view.View
 import android.util.TypedValue
 import android.view.WindowInsets
 import android.widget.Button
@@ -158,11 +159,59 @@ class MainActivity : Activity() {
         buttonRow.addView(stopButton, weightedWithMargins(1f, 6))
         root.addView(buttonRow)
 
+        val pairButton = Button(this).apply {
+            text = "Pair with Linux"
+            setPixelFontSize(9f)
+            typeface = pixelFont
+            stylePixelButton(R.drawable.btn_pixel_orange)
+            setOnClickListener {
+                startActivityForResult(
+                    Intent(this@MainActivity, QrScanActivity::class.java),
+                    REQ_QR_SCAN,
+                )
+            }
+        }
+        root.addView(
+            pairButton,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+                setMargins(0, dp(12), 0, dp(4))
+            },
+        )
         root.addView(TextView(this).apply {
+            text = "Scan the QR from deskknock-setup --pair to add a Linux machine."
+            setPixelFontSize(9f)
+            typeface = pixelFont
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(0, dp(4), 0, 0)
+        })
+
+        val advancedPanel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+        }
+        val advancedToggle = TextView(this).apply {
+            text = "Advanced ▾"
+            setPixelFontSize(9f)
+            typeface = pixelFontBold
+            gravity = Gravity.CENTER
+            setPadding(0, dp(18), 0, dp(6))
+            setOnClickListener {
+                val show = advancedPanel.visibility != View.VISIBLE
+                advancedPanel.visibility = if (show) View.VISIBLE else View.GONE
+                text = if (show) "Advanced ▴" else "Advanced ▾"
+            }
+        }
+        root.addView(advancedToggle)
+
+        advancedPanel.addView(TextView(this).apply {
             text = "Public key for:\n/etc/pam_deskknock.conf (public_key_b64)"
             setPixelFontSize(12f)
             typeface = pixelFontBold
-            setPadding(0, dp(20), 0, dp(6))
+            setPadding(0, dp(8), 0, dp(6))
         })
         keyView = TextView(this).apply {
             typeface = pixelFont
@@ -175,7 +224,7 @@ class MainActivity : Activity() {
             setTextColor(Color.BLACK)
             text = "Generating key in Android Keystore..."
         }
-        root.addView(
+        advancedPanel.addView(
             keyView,
             LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
@@ -191,7 +240,7 @@ class MainActivity : Activity() {
             setPadding(0, 0, 0, dp(12))
             text = "Key fingerprint: ..."
         }
-        root.addView(fingerprintView)
+        advancedPanel.addView(fingerprintView)
 
         val keyButtons = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -222,32 +271,9 @@ class MainActivity : Activity() {
         keyButtons.addView(copyKeyButton, wrapWithMargins(4))
         keyButtons.addView(copyConfigButton, wrapWithMargins(4))
         keyButtons.addView(regenButton, wrapWithMargins(4))
-        root.addView(keyButtons)
+        advancedPanel.addView(keyButtons)
 
-        val pairButton = Button(this).apply {
-            text = "Pair with Linux"
-            setPixelFontSize(9f)
-            typeface = pixelFont
-            stylePixelButton(R.drawable.btn_pixel_orange)
-            setOnClickListener {
-                startActivityForResult(
-                    Intent(this@MainActivity, QrScanActivity::class.java),
-                    REQ_QR_SCAN,
-                )
-            }
-        }
-        root.addView(
-            pairButton,
-            LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-            ).apply {
-                gravity = Gravity.CENTER_HORIZONTAL
-                setMargins(0, dp(10), 0, dp(4))
-            },
-        )
-
-        root.addView(TextView(this).apply {
+        advancedPanel.addView(TextView(this).apply {
             text = "Keep the service running while the phone is locked. Linux sends a UDP challenge to this phone's LAN IP on port ${Protocol.DEFAULT_PORT}; the phone captures Z-axis vibration for the requested window and signs the tap timing with its P-256 Keystore key."
             setPixelFontSize(9f)
             typeface = pixelFont
@@ -255,7 +281,7 @@ class MainActivity : Activity() {
         })
 
         val prefs = getSharedPreferences(ChallengeServer.PREFS_NAME, Context.MODE_PRIVATE)
-        root.addView(TextView(this).apply {
+        advancedPanel.addView(TextView(this).apply {
             text = "Allowed Linux host IPs (comma-separated; empty = any LAN host):"
             setPixelFontSize(9f)
             typeface = pixelFontBold
@@ -295,7 +321,8 @@ class MainActivity : Activity() {
             LinearLayout.LayoutParams.WRAP_CONTENT,
             LinearLayout.LayoutParams.WRAP_CONTENT,
         ))
-        root.addView(allowRow)
+        advancedPanel.addView(allowRow)
+        root.addView(advancedPanel)
 
         setContentView(ScrollView(this).apply { addView(root) })
         root.requestApplyInsets()
