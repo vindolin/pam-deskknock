@@ -109,7 +109,8 @@ sudo make install
 #   Arch/Fedora:   default /usr/lib/security
 ```
 
-`make install` installs `pam_desknock.so`, the two CLI tools, and copies the
+`make install` installs `pam_desknock.so`, the CLI tools (`desknock-auth`,
+`desknock-keygen`, `desknock-sim-phone`, `desknock-setup`), and copies the
 example config to `/etc/pam_desknock.conf` only if it does not already exist.
 The config contains the pinned public key and is installed mode `0640`; keep
 it readable only by root (PAM modules usually run as root or setuid-root).

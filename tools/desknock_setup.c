@@ -196,7 +196,7 @@ static int write_atomic(const char *path, const char *data, size_t len,
         return -1;
     }
     if (fchmod(fd, mode) != 0) {
-        snprintf(err, errlen, "fchmod %s: %s", tmpl, strerror(errno));
+        snprintf(err, errlen, "fchmod %.200s: %s", tmpl, strerror(errno));
         close(fd);
         unlink(tmpl);
         return -1;
@@ -805,7 +805,7 @@ static int restore_backup_dir(const char *backup_root, char *err,
     char *meta = NULL;
     size_t mlen = 0;
     if (read_file(meta_path, &meta, &mlen) != 0) {
-        snprintf(err, errlen, "cannot read %s: %s", meta_path, strerror(errno));
+        snprintf(err, errlen, "cannot read %.200s: %s", meta_path, strerror(errno));
         free(latest);
         return -1;
     }
@@ -850,7 +850,7 @@ static int restore_backup_dir(const char *backup_root, char *err,
     /* restore config first then PAM */
     if (info.config_path[0]) {
         if (info.config_existed) {
-            char src[PATH_MAX];
+            char src[PATH_MAX + 32];
             snprintf(src, sizeof(src), "%s/config.bak", dir);
             char *data = NULL;
             size_t len = 0;
@@ -859,7 +859,7 @@ static int restore_backup_dir(const char *backup_root, char *err,
                              info.config_uid, info.config_gid, err,
                              errlen) != 0) {
                 if (!err[0])
-                    snprintf(err, errlen, "cannot restore %s", info.config_path);
+                    snprintf(err, errlen, "cannot restore %.200s", info.config_path);
                 rc = -1;
             } else {
                 printf("Restored %s\n", info.config_path);
@@ -870,14 +870,14 @@ static int restore_backup_dir(const char *backup_root, char *err,
                 printf("Removed %s (did not exist before setup)\n",
                        info.config_path);
             else {
-                snprintf(err, errlen, "cannot remove %s: %s", info.config_path,
+                snprintf(err, errlen, "cannot remove %.200s: %s", info.config_path,
                          strerror(errno));
                 rc = -1;
             }
         }
     }
     if (rc == 0 && info.pam_path[0] && info.pam_existed) {
-        char src[PATH_MAX];
+        char src[PATH_MAX + 32];
         snprintf(src, sizeof(src), "%s/pam.bak", dir);
         char *data = NULL;
         size_t len = 0;
@@ -2296,7 +2296,7 @@ static int tui_discover_phone(dk_config_t *cfg)
         ui_show_info("Phone discovery", msg, "Enter: continue", 0);
         return 1;
     }
-    char labels[DK_MAX_DISCOVERED][256];
+    char labels[DK_MAX_DISCOVERED][512];
     const char *items[DK_MAX_DISCOVERED + 1];
     for (int i = 0; i < n; i++) {
         char extra[128] = "";
@@ -2307,7 +2307,7 @@ static int tui_discover_phone(dk_config_t *cfg)
             snprintf(extra, sizeof(extra), " — %s", found[i].model);
         else if (found[i].pub_b64[0])
             snprintf(extra, sizeof(extra), " — key available");
-        snprintf(labels[i], sizeof(labels[i]), "%s — %s:%u%s",
+        snprintf(labels[i], sizeof(labels[i]), "%.127s — %.63s:%u%.127s",
                  found[i].name, found[i].address, (unsigned)found[i].port,
                  extra);
         items[i] = labels[i];
@@ -2722,7 +2722,7 @@ int main(int argc, char **argv)
                              buf, 64) != 0)
                     return 1;
                 if (valid_numeric_ip(buf)) {
-                    snprintf(cfg.phone_ip, sizeof(cfg.phone_ip), "%s", buf);
+                    snprintf(cfg.phone_ip, sizeof(cfg.phone_ip), "%.*s", (int)sizeof(cfg.phone_ip) - 1, buf);
                     break;
                 }
                 ui_error_msg("Enter a numeric IPv4 or IPv6 address.");
