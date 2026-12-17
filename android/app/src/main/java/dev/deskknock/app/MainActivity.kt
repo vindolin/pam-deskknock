@@ -24,6 +24,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.util.TypedValue
 import android.view.WindowInsets
+import android.view.animation.DecelerateInterpolator
 import android.widget.Button
 import android.widget.EditText
 import android.widget.ImageButton
@@ -53,6 +54,7 @@ class MainActivity : Activity() {
     private lateinit var hostListContainer: LinearLayout
     private lateinit var pixelFont: Typeface
     private lateinit var pixelFontBold: Typeface
+    private lateinit var bannerView: ImageView
     private var keyInfo: DeskKnockCrypto.PublicKeyInfo? = null
 
     private val handler = Handler(Looper.getMainLooper())
@@ -60,6 +62,17 @@ class MainActivity : Activity() {
         override fun run() {
             refreshStatus()
             handler.postDelayed(this, 1000)
+        }
+    }
+    private var lastImpactSeq = 0L
+    private val pulseTask = object : Runnable {
+        override fun run() {
+            val seq = DeskKnockEvents.impactSeq
+            if (seq != lastImpactSeq) {
+                lastImpactSeq = seq
+                animateBannerKnock()
+            }
+            handler.postDelayed(this, 40)
         }
     }
 
@@ -72,7 +85,7 @@ class MainActivity : Activity() {
         val baseTop = dp(16)
         val baseRight = dp(20)
         val baseBottom = dp(24)
-        val bannerView = ImageView(this).apply {
+        bannerView = ImageView(this).apply {
             setImageResource(R.drawable.banner)
             contentDescription = "DeskKnock"
             adjustViewBounds = true
@@ -162,6 +175,17 @@ class MainActivity : Activity() {
         buttonRow.addView(stopButton, weightedWithMargins(1f, 6))
         root.addView(buttonRow)
 
+        val pairRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.BOTTOM
+        }
+        root.addView(
+            pairRow,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { setMargins(0, dp(12), 0, dp(4)) },
+        )
         pairButton = Button(this).apply {
             text = "Pair with Linux"
             setPixelFontSize(9f)
@@ -175,7 +199,7 @@ class MainActivity : Activity() {
                 0,
             )
             compoundDrawablePadding = dp(14)
-            setPadding(dp(32), dp(22), dp(32), dp(36))
+            setPadding(dp(24), dp(22), dp(24), dp(36))
             setOnClickListener {
                 startActivityForResult(
                     Intent(this@MainActivity, QrScanActivity::class.java),
@@ -183,15 +207,12 @@ class MainActivity : Activity() {
                 )
             }
         }
-        root.addView(
+        pairRow.addView(
             pairButton,
             LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT,
-            ).apply {
-                gravity = Gravity.CENTER_HORIZONTAL
-                setMargins(0, dp(12), 0, dp(4))
-            },
+            ),
         )
         pairHintView = TextView(this).apply {
             text = "On Linux run:  sudo deskknock-setup pair"
@@ -222,15 +243,12 @@ class MainActivity : Activity() {
                 translationY = if (show) dp(3).toFloat() else 0f
             }
         }
-        root.addView(
+        pairRow.addView(
             advancedToggle,
             LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT,
-            ).apply {
-                gravity = Gravity.END
-                setMargins(0, dp(10), dp(12), dp(6))
-            },
+            ).apply { setMargins(dp(4), 0, 0, 0) },
         )
         infoView.setOnClickListener {
             if (advancedPanel.visibility != View.VISIBLE)
@@ -428,11 +446,15 @@ class MainActivity : Activity() {
         super.onResume()
         handler.removeCallbacks(refreshTask)
         handler.post(refreshTask)
+        lastImpactSeq = DeskKnockEvents.impactSeq
+        handler.removeCallbacks(pulseTask)
+        handler.post(pulseTask)
     }
 
     override fun onPause() {
         super.onPause()
         handler.removeCallbacks(refreshTask)
+        handler.removeCallbacks(pulseTask)
     }
 
     private fun startListener() {
@@ -539,6 +561,30 @@ class MainActivity : Activity() {
             ))
             hostListContainer.addView(row)
         }
+    }
+
+    private fun animateBannerKnock() {
+        if (!::bannerView.isInitialized) return
+        bannerView.animate().cancel()
+        bannerView.translationY = 0f
+        bannerView.scaleX = 1f
+        bannerView.scaleY = 1f
+        bannerView.animate()
+            .translationY(dp(6).toFloat())
+            .scaleX(1.02f)
+            .scaleY(0.97f)
+            .setDuration(60)
+            .setInterpolator(DecelerateInterpolator())
+            .withEndAction {
+                bannerView.animate()
+                    .translationY(0f)
+                    .scaleX(1f)
+                    .scaleY(1f)
+                    .setDuration(150)
+                    .setInterpolator(DecelerateInterpolator())
+                    .start()
+            }
+            .start()
     }
 
     private fun updatePairButtonText() {
@@ -693,6 +739,7 @@ class MainActivity : Activity() {
         // Add two design pixels of leading per line (kept integral).
         setLineSpacing((gridUnits * 2).toFloat(), 1f)
         paint.isSubpixelText = false
+        paint.isAntiAlias = false
     }
 
     private fun Button.stylePixelButton(backgroundRes: Int, latched: Boolean = false) {

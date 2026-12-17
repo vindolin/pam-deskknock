@@ -278,12 +278,42 @@ class ChallengeServer(
         val primary: Sensor = accel ?: linear ?: return IntArray(0)
 
         val rawDetector = if (useRawAccel) RawImpactDetector() else null
-        val envelopeDetector = if (!useRawAccel) TapDetector() else null
+        val envelopeDetector = if (!useRawAccel) {
+            TapDetector(onTap = { DeskKnockEvents.pulse() })
+        } else {
+            null
+        }
+        var rawGravity = 0.0
+        var rawHaveGravity = false
+        var rawPrevTs = 0L
+        var rawLastPulseNs = 0L
 
         val listener = object : SensorEventListener {
             override fun onSensorChanged(event: SensorEvent) {
                 if (useRawAccel) {
                     if (event.sensor.type == Sensor.TYPE_ACCELEROMETER) {
+                        val z = event.values[2].toDouble()
+                        if (z.isFinite()) {
+                            if (!rawHaveGravity) {
+                                rawGravity = z
+                                rawHaveGravity = true
+                                rawPrevTs = event.timestamp
+                            } else {
+                                val dtNs = (event.timestamp - rawPrevTs)
+                                    .coerceIn(500_000L, 50_000_000L)
+                                rawPrevTs = event.timestamp
+                                val residual = kotlin.math.abs(z - rawGravity)
+                                rawGravity += (1.0 - kotlin.math.exp(
+                                    -dtNs / 100_000_000.0,
+                                )) * (z - rawGravity)
+                                if (residual >= 0.8 &&
+                                    event.timestamp - rawLastPulseNs >= 150_000_000L
+                                ) {
+                                    rawLastPulseNs = event.timestamp
+                                    DeskKnockEvents.pulse()
+                                }
+                            }
+                        }
                         rawDetector?.addSample(event.timestamp, event.values[2])
                     }
                 } else {
