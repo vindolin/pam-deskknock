@@ -5,12 +5,10 @@
 </p>
 -->
 
-<table align="center" cellpadding="12" cellspacing="0">
+<table align="center" cellpadding="18" cellspacing="0">
   <tr>
-    <td align="center"><img src="docs/screenshots/main-listening.png" width="180" alt="Listening"><br><sub>Listening</sub></td>
-    <td align="center"><img src="docs/screenshots/main-stopped.png" width="180" alt="Stopped (paired)"><br><sub>Stopped (paired)</sub></td>
-    <td align="center"><img src="docs/screenshots/advanced-open.png" width="180" alt="Advanced expanded"><br><sub>Advanced expanded</sub></td>
-    <td align="center"><img src="docs/screenshots/not-paired.png" width="180" alt="Not paired"><br><sub>Not paired</sub></td>
+    <td align="center"><img src="docs/screenshots/main-listening.png" width="220" alt="Listening"><br><sub>Listening</sub></td>
+    <td align="center"><img src="docs/screenshots/advanced-open.png" width="220" alt="Advanced expanded"><br><sub>Advanced expanded</sub></td>
   </tr>
 </table>
 
