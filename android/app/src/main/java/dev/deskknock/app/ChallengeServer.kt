@@ -278,12 +278,56 @@ class ChallengeServer(
         val primary: Sensor = accel ?: linear ?: return IntArray(0)
 
         val rawDetector = if (useRawAccel) RawImpactDetector() else null
-        val envelopeDetector = if (!useRawAccel) TapDetector() else null
+        val envelopeDetector = if (!useRawAccel) {
+            TapDetector(onTap = { DeskKnockEvents.pulse() })
+        } else {
+            null
+        }
+        var rawGx = 0.0
+        var rawGy = 0.0
+        var rawGz = 0.0
+        var rawHaveGravity = false
+        var rawPrevTs = 0L
+        var rawLastPulseNs = 0L
 
         val listener = object : SensorEventListener {
             override fun onSensorChanged(event: SensorEvent) {
                 if (useRawAccel) {
                     if (event.sensor.type == Sensor.TYPE_ACCELEROMETER) {
+                        val ax = event.values[0].toDouble()
+                        val ay = event.values[1].toDouble()
+                        val az = event.values[2].toDouble()
+                        if (ax.isFinite() && ay.isFinite() && az.isFinite()) {
+                            if (!rawHaveGravity) {
+                                rawGx = ax
+                                rawGy = ay
+                                rawGz = az
+                                rawHaveGravity = true
+                                rawPrevTs = event.timestamp
+                            } else {
+                                val dtNs = (event.timestamp - rawPrevTs)
+                                    .coerceIn(500_000L, 50_000_000L)
+                                rawPrevTs = event.timestamp
+                                val dx = ax - rawGx
+                                val dy = ay - rawGy
+                                val dz = az - rawGz
+                                val residual = kotlin.math.sqrt(
+                                    dx * dx + dy * dy + dz * dz,
+                                )
+                                val alpha = 1.0 - kotlin.math.exp(
+                                    -dtNs / 100_000_000.0,
+                                )
+                                rawGx += alpha * dx
+                                rawGy += alpha * dy
+                                rawGz += alpha * dz
+                                if (residual >= 0.8 &&
+                                    event.timestamp - rawLastPulseNs >= 150_000_000L
+                                ) {
+                                    rawLastPulseNs = event.timestamp
+                                    DeskKnockEvents.pulse()
+                                }
+                            }
+                        }
                         rawDetector?.addSample(
                             event.timestamp,
                             event.values[0],

@@ -27,6 +27,7 @@ class TapDetector(
     private val tauDownNs: Double = 47_500_000.0,
     private val refractoryNs: Long = 140_000_000L,
     private val windowSamples: Int = 3,
+    private val onTap: (() -> Unit)? = null,
 ) {
     private var slow = 0.0
     private var lastEmitNs = Long.MIN_VALUE
@@ -99,6 +100,7 @@ class TapDetector(
                 eventPeaksAbs.add(rms.toFloat())
                 eventPeaksTsNs.add(timestampNs)
                 if (rms > slow) slow = rms
+                onTap?.invoke()
                 return
             }
         }
