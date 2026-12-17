@@ -1,8 +1,9 @@
 # pam_deskknock
 
-<p align="center">
+<!--<p align="center">
   <img src="docs/screenshot.png?v=4" alt="DeskKnock Android app" width="640">
 </p>
+-->
 
 <table align="center" cellpadding="12" cellspacing="0">
   <tr>
@@ -101,7 +102,7 @@ docs/protocol.md       Complete wire protocol and timing algorithm specification
 - ncursesw development headers/libraries for the `deskknock-setup` TUI
   (`pkg-config ncursesw`; falls back to plain line mode without a TTY or with
   `--no-tui`)
-- `libqrencode` development headers/library for `deskknock-setup --pair`
+- `libqrencode` development headers/library for `deskknock-setup pair`
   (QR pairing; optional, the rest of the tool works without it)
 
 **Android side**
@@ -233,7 +234,7 @@ A debug APK built during this session is at `dist/DeskKnock-debug.apk`.
 2. Connect the phone to the same LAN as the desktop. Note the phone's LAN IP
    shown in the app (use a DHCP reservation or static IP so it does not change).
 3. **Pair via QR (recommended):** on the Linux machine run
-   `sudo deskknock-setup --pair` (add `--conf FILE` for a non-default config;
+   `sudo deskknock-setup pair` (add `--conf FILE` for a non-default config;
    it shows a one-time QR and waits). In the app tap **Pair with Linux** and
    scan the QR, then confirm. The phone signs the pairing nonce with its
    Keystore key, the Linux tool verifies it, prints/writes `phone_ip`,
@@ -334,12 +335,12 @@ It creates timestamped backups under `/var/lib/deskknock/backups/` and records
 the latest one in `LATEST`. Other modes:
 
 ```sh
-deskknock-setup --status                          # module/config/PAM/backup state
-deskknock-setup --pair                            # QR pairing with the phone (recommended)
-deskknock-setup --discover                        # list phones advertised via mDNS
-deskknock-setup --test --conf /etc/pam_deskknock.conf
-deskknock-setup --try --phone-ip 192.168.1.50 --public-key-b64 '...'  # live tap test, no writes
-sudo deskknock-setup --restore                    # restore latest PAM + config backup
+deskknock-setup status                          # module/config/PAM/backup state
+deskknock-setup pair                            # QR pairing with the phone (recommended)
+deskknock-setup discover                        # list phones advertised via mDNS
+deskknock-setup test --conf /etc/pam_deskknock.conf
+deskknock-setup try --phone-ip 192.168.1.50 --public-key-b64 '...'  # live tap test, no writes
+sudo deskknock-setup restore                    # restore latest PAM + config backup
 deskknock-setup --dry-run --skip-test --force \
     --phone-ip 192.168.1.50 --public-key-b64 '...' \
     --conf /tmp/test.conf --pam-auth /tmp/pam-auth --backup-dir /tmp/backups
@@ -406,7 +407,7 @@ also useful for a firewall/packet-path check before relying on the phone.
   fingerprint (first 128 bits of SHA-256 of the SPKI DER); `deskknock-setup`
   shows the same fingerprint and requires explicit confirmation before pinning
   a key discovered via mDNS.
-- **QR pairing (recommended):** `deskknock-setup --pair` displays a
+- **QR pairing (recommended):** `deskknock-setup pair` displays a
   short-lived random pairing nonce in a QR code. The app replies with its
   public key and an ECDSA signature over
   `"deskknock-pair/v1\n" || nonce || SPKI DER`; Linux verifies that signature
@@ -454,7 +455,7 @@ also useful for a firewall/packet-path check before relying on the phone.
   group/other-writable files. `deskknock-setup` applies the same check and
   refuses user-writable key paths when run as root; prefer `public_key_b64` or
   a root-owned PEM file under `/etc`.
-- **Validated backups/restore:** `deskknock-setup --restore` refuses backup
+- **Validated backups/restore:** `deskknock-setup restore` refuses backup
   directories or files that are symlinks, not owned by root (or the invoking
   user), or group/other-writable, and ignores untrusted paths/ownership/modes
   from backup metadata. Root restores are limited to `/etc/pam.d/*` PAM files

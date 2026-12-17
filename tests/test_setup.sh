@@ -135,7 +135,7 @@ cat <<'EOP'
 EOP
 EOS
 chmod +x "$TMP/fakebin/avahi-browse"
-PATH="$TMP/fakebin:$PATH" ./build/deskknock-setup --discover > "$TMP/discover.out"
+PATH="$TMP/fakebin:$PATH" ./build/deskknock-setup discover > "$TMP/discover.out"
 grep -q 'DeskKnock — 192.168.178.176:47653 (23117RA68G) \[public key available\]' "$TMP/discover.out" || fail "discover output missing phone"
 [ "$(grep -c '^  [0-9])' "$TMP/discover.out")" -eq 1 ] || fail "IPv6 duplicate was not filtered"
 pass "mDNS discovery CLI"
@@ -208,8 +208,8 @@ fi
 grep -q 'key file' "$TMP/keybad.out" || fail "missing key file rejection message"
 pass "untrusted key path rejected"
 
-# --- 11. --try validates options without requiring an existing config ---
-if ./build/deskknock-setup --no-tui --try --conf "$TMP/try-missing.conf" \
+# --- 11. try validates options without requiring an existing config ---
+if ./build/deskknock-setup --no-tui try --conf "$TMP/try-missing.conf" \
     --phone-ip 127.0.0.1 > "$TMP/trybad.out" 2>&1; then
     fail "--try accepted a config with no public key"
 fi

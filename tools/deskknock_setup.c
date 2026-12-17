@@ -2898,11 +2898,14 @@ static void usage(FILE *f)
             "\n"
             "Usage:\n"
             "  sudo deskknock-setup [options]           interactive setup wizard\n"
-            "  deskknock-setup --status [options]       show installed state\n"
-            "  deskknock-setup --test [--conf FILE]     run one live tap test\n"
-            "  deskknock-setup --try [options]          test a key/phone with a live tap test (no writes)\n"
-            "  deskknock-setup --pair [options]         pair with the phone by scanning a QR code\n"
-            "  sudo deskknock-setup --restore           restore latest PAM/config backup\n"
+            "  deskknock-setup status [options]         show installed state\n"
+            "  deskknock-setup test [--conf FILE]       run one live tap test\n"
+            "  deskknock-setup try [options]            test a key/phone with a live tap test (no writes)\n"
+            "  deskknock-setup pair [options]           pair with the phone by scanning a QR code\n"
+            "  deskknock-setup discover                 list phones advertised via mDNS\n"
+            "  sudo deskknock-setup restore             restore latest PAM/config backup\n"
+            "\n"
+            "(the legacy --status/--test/--try/--pair/--discover/--restore flags also work)\n"
             "\n"
             "Options:\n"
             "  --conf FILE              Config path (default " DK_DEFAULT_CONF ")\n"
@@ -2926,7 +2929,6 @@ static void usage(FILE *f)
             "  --dry-run                Plan and print PAM preview without writing\n"
             "  --skip-test              Skip live tap test\n"
             "  --force                  Continue even if module is missing\n"
-            "  --discover               List DeskKnock phones found via mDNS and exit\n"
             "  --no-discover            Skip automatic mDNS discovery in the wizard\n"
             "  --no-tui                 Force plain line-based UI even on a TTY\n"
             "  --pair-ip IP             Local IPv4 address to put in the --pair QR (default: auto)\n"
@@ -3402,16 +3404,17 @@ int main(int argc, char **argv)
 
     for (int i = 1; i < argc; i++) {
         const char *a = argv[i];
-        if (strcmp(a, "--help") == 0 || strcmp(a, "-h") == 0) {
+        if (strcmp(a, "--help") == 0 || strcmp(a, "-h") == 0 ||
+            strcmp(a, "help") == 0) {
             usage(stdout);
             return 0;
-        } else if (strcmp(a, "--status") == 0) {
+        } else if (strcmp(a, "--status") == 0 || strcmp(a, "status") == 0) {
             mode_status = 1;
-        } else if (strcmp(a, "--test") == 0) {
+        } else if (strcmp(a, "--test") == 0 || strcmp(a, "test") == 0) {
             mode_test = 1;
-        } else if (strcmp(a, "--try") == 0) {
+        } else if (strcmp(a, "--try") == 0 || strcmp(a, "try") == 0) {
             mode_try = 1;
-        } else if (strcmp(a, "--pair") == 0) {
+        } else if (strcmp(a, "--pair") == 0 || strcmp(a, "pair") == 0) {
             mode_pair = 1;
         } else if (strcmp(a, "--pair-ip") == 0 && i + 1 < argc) {
             pair_ip = argv[++i];
@@ -3431,7 +3434,7 @@ int main(int argc, char **argv)
                 return 2;
             }
             pair_timeout = (int)v;
-        } else if (strcmp(a, "--restore") == 0) {
+        } else if (strcmp(a, "--restore") == 0 || strcmp(a, "restore") == 0) {
             mode_restore = 1;
         } else if (strcmp(a, "--yes") == 0) {
             yes = 1;
@@ -3454,7 +3457,7 @@ int main(int argc, char **argv)
             nov++;
         } else if (strcmp(a, "--no-tui") == 0) {
             g_ui.no_tui = 1;
-        } else if (strcmp(a, "--discover") == 0) {
+        } else if (strcmp(a, "--discover") == 0 || strcmp(a, "discover") == 0) {
             mode_discover = 1;
         } else if (strcmp(a, "--no-discover") == 0) {
             no_discover = 1;
@@ -3499,7 +3502,7 @@ int main(int argc, char **argv)
     if (mode_status + mode_test + mode_try + mode_pair +
             (int)mode_restore + mode_discover > 1) {
         fprintf(stderr,
-                "Use only one of --status, --test, --try, --pair, --restore, --discover\n");
+                "Use only one of status, test, try, pair, restore, discover\n");
         return 2;
     }
     if (mode_discover)
@@ -3967,7 +3970,7 @@ int main(int argc, char **argv)
                wrote_pam ? plan.target_path : "(no change needed)");
     sb_appendf(&done, "Backup: %s\n\n", binfo.dir);
     sb_appendf(&done,
-               "Rollback: sudo deskknock-setup --restore --backup-dir %s "
+               "Rollback: sudo deskknock-setup restore --backup-dir %s "
                "--conf %s --pam-auth %s\n"
                "Test: run 'sudo -k -v' and tap the key, or lock the screen.\n",
                backup_root, binfo.config_path, plan.target_path);

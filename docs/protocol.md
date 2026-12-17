@@ -88,7 +88,7 @@ the advertisement.
 
 ## 2b. QR pairing (optional onboarding)
 
-`deskknock-setup --pair` creates a one-time pairing session: it binds UDP
+`deskknock-setup pair` creates a one-time pairing session: it binds UDP
 port 47654 (override with `--pair-port`), generates a random 32-byte nonce,
 and displays this text
 as a QR code:
