@@ -48,6 +48,11 @@ class MainActivity : Activity() {
     private lateinit var allowEdit: EditText
     private lateinit var stopButton: Button
     private lateinit var pairButton: Button
+    private lateinit var buttonRow: LinearLayout
+    private lateinit var pairHintView: TextView
+    private lateinit var hostListContainer: LinearLayout
+    private lateinit var pixelFont: Typeface
+    private lateinit var pixelFontBold: Typeface
     private var keyInfo: DeskKnockCrypto.PublicKeyInfo? = null
 
     private val handler = Handler(Looper.getMainLooper())
@@ -60,16 +65,23 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val pixelFont = resources.getFont(R.font.press_start_2p)
-        val pixelFontBold = Typeface.create(pixelFont, Typeface.BOLD)
+        pixelFont = resources.getFont(R.font.press_start_2p)
+        pixelFontBold = Typeface.create(pixelFont, Typeface.BOLD)
 
         val baseLeft = dp(20)
         val baseTop = dp(16)
         val baseRight = dp(20)
         val baseBottom = dp(24)
+        val bannerView = ImageView(this).apply {
+            setImageResource(R.drawable.banner)
+            contentDescription = "DeskKnock"
+            adjustViewBounds = true
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            setPadding(baseLeft, baseTop, baseRight, dp(8))
+        }
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(baseLeft, baseTop, baseRight, baseBottom)
+            setPadding(baseLeft, 0, baseRight, baseBottom)
             setOnApplyWindowInsetsListener { view, insets ->
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                     val bars = insets.getInsets(
@@ -77,7 +89,7 @@ class MainActivity : Activity() {
                     )
                     view.setPadding(
                         baseLeft + bars.left,
-                        baseTop + bars.top,
+                        0,
                         baseRight + bars.right,
                         baseBottom + bars.bottom,
                     )
@@ -85,7 +97,7 @@ class MainActivity : Activity() {
                     @Suppress("DEPRECATION")
                     view.setPadding(
                         baseLeft + insets.systemWindowInsetLeft,
-                        baseTop + insets.systemWindowInsetTop,
+                        0,
                         baseRight + insets.systemWindowInsetRight,
                         baseBottom + insets.systemWindowInsetBottom,
                     )
@@ -93,17 +105,6 @@ class MainActivity : Activity() {
                 insets
             }
         }
-
-        root.addView(ImageView(this).apply {
-            setImageResource(R.drawable.banner)
-            contentDescription = "DeskKnock"
-            adjustViewBounds = true
-            scaleType = ImageView.ScaleType.FIT_CENTER
-            setPadding(0, 0, 0, dp(8))
-        }, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT,
-            LinearLayout.LayoutParams.WRAP_CONTENT,
-        ))
         root.addView(TextView(this).apply {
             text = "Unlock Linux by tapping a key on your keyboard while your phone on the desk senses the vibration and confirms the timing."
             setPixelFontSize(9f)
@@ -120,15 +121,15 @@ class MainActivity : Activity() {
             typeface = pixelFont
             setPadding(0, dp(4), 0, dp(12))
             setTextIsSelectable(true)
-            // Fixed-height info block so running/stopped status wrapping never
-            // shifts the Start/Stop button row vertically.
+            // Fixed-height info block so status wording never shifts the
+            // action buttons vertically.
             minLines = 4
             maxLines = 4
             ellipsize = TextUtils.TruncateAt.END
         }
         root.addView(infoView)
 
-        val buttonRow = LinearLayout(this).apply {
+        buttonRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             clipChildren = false
         }
@@ -192,13 +193,14 @@ class MainActivity : Activity() {
                 setMargins(0, dp(12), 0, dp(4))
             },
         )
-        root.addView(TextView(this).apply {
-            text = "Scan the QR from deskknock-setup --pair to add a Linux machine."
+        pairHintView = TextView(this).apply {
+            text = "On Linux run:  sudo deskknock-setup pair"
             setPixelFontSize(9f)
             typeface = pixelFont
             gravity = Gravity.CENTER_HORIZONTAL
             setPadding(0, dp(4), 0, 0)
-        })
+        }
+        root.addView(pairHintView)
 
         val advancedPanel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -225,6 +227,10 @@ class MainActivity : Activity() {
                 setMargins(0, dp(10), dp(12), dp(6))
             },
         )
+        infoView.setOnClickListener {
+            if (advancedPanel.visibility != View.VISIBLE)
+                advancedToggle.performClick()
+        }
         advancedPanel.addView(TextView(this).apply {
             text = "Public key for:\n/etc/pam_deskknock.conf (public_key_b64)"
             setPixelFontSize(12f)
@@ -298,59 +304,100 @@ class MainActivity : Activity() {
             setPadding(0, dp(12), 0, 0)
         })
 
-        val prefs = getSharedPreferences(ChallengeServer.PREFS_NAME, Context.MODE_PRIVATE)
         advancedPanel.addView(TextView(this).apply {
-            text = "Allowed Linux host IPs (required; comma-separated):"
+            text = "Paired Linux hosts:"
             setPixelFontSize(9f)
             typeface = pixelFontBold
             setPadding(0, dp(16), 0, dp(4))
         })
-        val allowRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        hostListContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        advancedPanel.addView(hostListContainer)
+
+        val addRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         allowEdit = EditText(this).apply {
-            setText(prefs.getString(ChallengeServer.KEY_ALLOWED_LINUX_IP, ""))
-            hint = "e.g. 192.168.1.20,192.168.1.21"
+            hint = "Add host IP manually"
             setSingleLine(true)
             setPixelFontSize(9f)
             typeface = pixelFont
             setTextColor(Color.BLACK)
         }
-        val saveAllowButton = Button(this).apply {
-            text = "Save IP"
+        val addHostButton = Button(this).apply {
+            text = "Add"
             setPixelFontSize(9f)
             typeface = pixelFont
             stylePixelButton(R.drawable.btn_pixel_orange)
             setOnClickListener {
-                val raw = allowEdit.text.toString().trim()
-                val entries = raw.split(',', ' ', '\t')
-                    .map { it.trim() }
-                    .filter { it.isNotEmpty() }
-                if (entries.any { !isIpLiteral(it) }) {
-                    toast("Enter numeric IPv4/IPv6 addresses separated by commas")
+                val v = allowEdit.text.toString().trim()
+                if (!isIpLiteral(v)) {
+                    toast("Enter a numeric IPv4 or IPv6 address")
                     return@setOnClickListener
                 }
-                val v = entries.joinToString(",")
-                allowEdit.setText(v)
-                prefs.edit().putString(ChallengeServer.KEY_ALLOWED_LINUX_IP, v).apply()
-                if (v.isEmpty()) {
-                    if (DeskKnockService.running) stopListener()
-                    toast("Allowed hosts cleared; listener requires pairing")
-                    refreshStatus()
-                } else {
-                    updatePairButtonText()
-                    toast("Allowed: $v")
-                }
+                val hosts = ChallengeServer.pairedHosts(this@MainActivity).toMutableList()
+                if (hosts.none { it.equals(v, ignoreCase = true) })
+                    hosts.add(v)
+                allowEdit.setText("")
+                savePairedHosts(hosts)
+                toast("Added host: $v")
             }
         }
-        allowRow.addView(allowEdit, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-        allowRow.addView(saveAllowButton, LinearLayout.LayoutParams(
+        addRow.addView(allowEdit, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        addRow.addView(addHostButton, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.WRAP_CONTENT,
             LinearLayout.LayoutParams.WRAP_CONTENT,
         ))
-        advancedPanel.addView(allowRow)
+        advancedPanel.addView(addRow)
         root.addView(advancedPanel)
 
-        setContentView(ScrollView(this).apply { addView(root) })
+        val scroll = ScrollView(this).apply { addView(root) }
+        val page = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(
+                bannerView,
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                ),
+            )
+            addView(
+                scroll,
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    0,
+                    1f,
+                ),
+            )
+            setOnApplyWindowInsetsListener { _, insets ->
+                val left: Int
+                val top: Int
+                val right: Int
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    val bars = insets.getInsets(
+                        WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout(),
+                    )
+                    left = bars.left
+                    top = bars.top
+                    right = bars.right
+                } else {
+                    @Suppress("DEPRECATION")
+                    left = insets.systemWindowInsetLeft
+                    @Suppress("DEPRECATION")
+                    top = insets.systemWindowInsetTop
+                    @Suppress("DEPRECATION")
+                    right = insets.systemWindowInsetRight
+                }
+                bannerView.setPadding(
+                    baseLeft + left,
+                    baseTop + top,
+                    baseRight + right,
+                    dp(8),
+                )
+                insets
+            }
+        }
+        setContentView(page)
+        page.requestApplyInsets()
         root.requestApplyInsets()
+        renderPairedHosts()
         refreshStatus()
 
         if (Build.VERSION.SDK_INT >= 33 &&
@@ -404,42 +451,107 @@ class MainActivity : Activity() {
 
     private fun refreshStatus() {
         val ips = localIpv4Addresses()
-        val ipText = if (ips.isEmpty()) {
-            "no LAN IPv4 address detected (connect Wi-Fi)"
-        } else {
-            ips.joinToString(", ")
-        }
         val running = DeskKnockService.running
         val paired = ChallengeServer.hasPairedHost(this)
+        val hosts = ChallengeServer.pairedHosts(this)
         updatePairButtonText()
-        val activity = DeskKnockService.lastStatus
-        val info = "Phone LAN IP: $ipText\nUDP port: ${Protocol.DEFAULT_PORT}\nService: $activity"
-        val spannable = SpannableString(info)
-        val accent = Color.parseColor(if (running) "#00A000" else "#D00000")
-        Regex("\\d+(?:\\.\\d+)*|Listening|Stopped").findAll(info).forEach { match ->
-            spannable.setSpan(
-                ForegroundColorSpan(accent),
-                match.range.first,
-                match.range.last + 1,
-                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
-            )
+        val phoneText = if (ips.isEmpty()) {
+            "no LAN Wi-Fi address"
+        } else {
+            "${ips.first()}:${Protocol.DEFAULT_PORT}"
         }
-        infoView.text = spannable
-        statusView.text = when {
+        val hostsText = if (hosts.isEmpty()) {
+            "none yet"
+        } else {
+            hosts.joinToString(", ")
+        }
+        infoView.text = "Phone: $phoneText\nPaired Linux: $hostsText\n(tap here to manage paired hosts)"
+        val status = when {
+            ips.isEmpty() -> "No Wi-Fi"
             running -> "Listening"
             !paired -> "Not paired"
             else -> "Stopped"
         }
-        statusView.setTextColor(accent)
+        statusView.text = status
+        val ok = running && ips.isNotEmpty()
+        statusView.setTextColor(Color.parseColor(if (ok) "#00A000" else "#D00000"))
         applyListenerButtonState(running)
+    }
+
+    private fun savePairedHosts(hosts: List<String>) {
+        val clean = hosts.map { it.trim() }.filter { it.isNotEmpty() }
+            .distinctBy { it.lowercase() }
+        getSharedPreferences(ChallengeServer.PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(ChallengeServer.KEY_ALLOWED_LINUX_IP, clean.joinToString(","))
+            .apply()
+        if (clean.isEmpty() && DeskKnockService.running) stopListener()
+        renderPairedHosts()
+        updatePairButtonText()
+        refreshStatus()
+    }
+
+    private fun renderPairedHosts() {
+        if (!::hostListContainer.isInitialized) return
+        hostListContainer.removeAllViews()
+        val hosts = ChallengeServer.pairedHosts(this)
+        if (hosts.isEmpty()) {
+            hostListContainer.addView(TextView(this).apply {
+                text = "No paired hosts yet"
+                setPixelFontSize(12f)
+                typeface = pixelFontBold
+            })
+            return
+        }
+        for (host in hosts) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, 0, 0, 9)
+            }
+            val label = TextView(this).apply {
+                text = host
+                setPixelFontSize(12f)
+                typeface = pixelFontBold
+                setTextIsSelectable(true)
+            }
+            val remove = Button(this).apply {
+                text = "Remove"
+                setPixelFontSize(9f)
+                typeface = pixelFont
+                stylePixelButton(R.drawable.btn_pixel_red)
+                setOnClickListener {
+                    val updated = ChallengeServer.pairedHosts(this@MainActivity)
+                        .filterNot { it.equals(host, ignoreCase = true) }
+                    savePairedHosts(updated)
+                    toast("Removed host: $host")
+                }
+            }
+            row.addView(label, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            row.addView(remove, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ))
+            hostListContainer.addView(row)
+        }
     }
 
     private fun updatePairButtonText() {
         if (!::pairButton.isInitialized) return
-        pairButton.text = if (ChallengeServer.hasPairedHost(this)) {
+        val paired = ChallengeServer.hasPairedHost(this)
+        pairButton.text = if (paired) {
             "Pair with another machine"
         } else {
             "Pair with Linux"
+        }
+        if (::buttonRow.isInitialized)
+            buttonRow.visibility = if (paired) View.VISIBLE else View.GONE
+        if (::pairHintView.isInitialized) {
+            pairHintView.text = if (paired) {
+                "Add another machine:  sudo deskknock-setup pair"
+            } else {
+                "On Linux run:  sudo deskknock-setup pair\nthen tap Pair with Linux and scan the QR."
+            }
         }
     }
 
@@ -703,7 +815,7 @@ class MainActivity : Activity() {
                 val joined = entries.joinToString(",")
                 prefs.edit().putString(ChallengeServer.KEY_ALLOWED_LINUX_IP, joined).apply()
                 runOnUiThread {
-                    if (::allowEdit.isInitialized) allowEdit.setText(joined)
+                    renderPairedHosts()
                     updatePairButtonText()
                     val wasRunning = DeskKnockService.running
                     if (!wasRunning) startListener()
