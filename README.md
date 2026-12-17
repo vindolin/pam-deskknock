@@ -179,9 +179,10 @@ dependencies):
   time, duplicate-nonce deduplication and 10 s cached-response resend, sensor
   registration on a `HandlerThread`, error replies for `too_few_taps`,
   `sensor_unavailable`, `busy`, `internal_error`. Captures are rate-limited
-  (per source and globally, with a post-capture gap) and optional allowed
-  Linux host IP(s) (comma-separated) can be configured in the app to ignore
-  other LAN peers.
+  (per source and globally, with a post-capture gap). Listening requires at
+  least one paired/allowed Linux host IP (pairing adds it; comma-separated
+  list in Advanced); with an empty list the listener refuses to start and
+  rejects challenges.
 - `DeskKnockService.kt` — foreground service (`connectedDevice` type) with a
   partial wake lock so the listener and sensor work while the screen is locked;
   notification has a Stop action. Starting the listener persists an auto-start
@@ -247,7 +248,8 @@ A debug APK built during this session is at `dist/DeskKnock-debug.apk`.
    by `sudo ufw reload` (ufw may not apply a new rule to the active ruleset
    until reloaded); remove the temporary rule afterwards if desired. The
    pairing port defaults to UDP 47654 and can be changed with `--pair-port`.
-4. Start the listener in the app (**Start**). Keep the notification
+4. Pairing starts the listener automatically. Otherwise tap **Start** (only
+   possible after a Linux host is paired/allowed). Keep the notification
    service running; disable battery optimization for DeskKnock if your phone
    aggressively kills background apps. The phone can be locked and resting on
    the desk.

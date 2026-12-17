@@ -26,6 +26,7 @@ import android.util.TypedValue
 import android.view.WindowInsets
 import android.widget.Button
 import android.widget.EditText
+import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -46,6 +47,7 @@ class MainActivity : Activity() {
     private lateinit var startButton: Button
     private lateinit var allowEdit: EditText
     private lateinit var stopButton: Button
+    private lateinit var pairButton: Button
     private var keyInfo: DeskKnockCrypto.PublicKeyInfo? = null
 
     private val handler = Handler(Looper.getMainLooper())
@@ -159,11 +161,11 @@ class MainActivity : Activity() {
         buttonRow.addView(stopButton, weightedWithMargins(1f, 6))
         root.addView(buttonRow)
 
-        val pairButton = Button(this).apply {
+        pairButton = Button(this).apply {
             text = "Pair with Linux"
             setPixelFontSize(9f)
             typeface = pixelFont
-            stylePixelButton(R.drawable.btn_pixel_orange)
+            stylePixelButton(R.drawable.btn_pixel_violet)
             gravity = Gravity.CENTER
             setCompoundDrawablesRelativeWithIntrinsicBounds(
                 0,
@@ -202,20 +204,27 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             visibility = View.GONE
         }
-        val advancedToggle = TextView(this).apply {
-            text = "Advanced ▾"
-            setPixelFontSize(9f)
-            typeface = pixelFontBold
-            gravity = Gravity.CENTER
-            setPadding(0, dp(18), 0, dp(6))
+        val advancedToggle = ImageButton(this).apply {
+            setImageResource(R.drawable.advanced)
+            setBackgroundResource(R.drawable.btn_pixel_pink)
+            contentDescription = "Advanced"
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            setPadding(0, dp(12), 0, dp(24))
             setOnClickListener {
                 val show = advancedPanel.visibility != View.VISIBLE
                 advancedPanel.visibility = if (show) View.VISIBLE else View.GONE
-                text = if (show) "Advanced ▴" else "Advanced ▾"
             }
         }
-        root.addView(advancedToggle)
-
+        root.addView(
+            advancedToggle,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply {
+                gravity = Gravity.END
+                setMargins(0, dp(10), dp(12), dp(6))
+            },
+        )
         advancedPanel.addView(TextView(this).apply {
             text = "Public key for:\n/etc/pam_deskknock.conf (public_key_b64)"
             setPixelFontSize(12f)
@@ -291,7 +300,7 @@ class MainActivity : Activity() {
 
         val prefs = getSharedPreferences(ChallengeServer.PREFS_NAME, Context.MODE_PRIVATE)
         advancedPanel.addView(TextView(this).apply {
-            text = "Allowed Linux host IPs (comma-separated; empty = any LAN host):"
+            text = "Allowed Linux host IPs (required; comma-separated):"
             setPixelFontSize(9f)
             typeface = pixelFontBold
             setPadding(0, dp(16), 0, dp(4))
@@ -309,7 +318,7 @@ class MainActivity : Activity() {
             text = "Save IP"
             setPixelFontSize(9f)
             typeface = pixelFont
-            stylePixelButton(R.drawable.btn_pixel_blue)
+            stylePixelButton(R.drawable.btn_pixel_orange)
             setOnClickListener {
                 val raw = allowEdit.text.toString().trim()
                 val entries = raw.split(',', ' ', '\t')
@@ -322,7 +331,14 @@ class MainActivity : Activity() {
                 val v = entries.joinToString(",")
                 allowEdit.setText(v)
                 prefs.edit().putString(ChallengeServer.KEY_ALLOWED_LINUX_IP, v).apply()
-                toast(if (v.isEmpty()) "Allowed any LAN host" else "Allowed: $v")
+                if (v.isEmpty()) {
+                    if (DeskKnockService.running) stopListener()
+                    toast("Allowed hosts cleared; listener requires pairing")
+                    refreshStatus()
+                } else {
+                    updatePairButtonText()
+                    toast("Allowed: $v")
+                }
             }
         }
         allowRow.addView(allowEdit, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
@@ -368,6 +384,11 @@ class MainActivity : Activity() {
     }
 
     private fun startListener() {
+        if (!ChallengeServer.hasPairedHost(this)) {
+            toast("Pair with Linux first")
+            refreshStatus()
+            return
+        }
         applyListenerButtonState(true)
         val intent = Intent(this, DeskKnockService::class.java)
             .setAction(DeskKnockService.ACTION_START)
@@ -389,6 +410,8 @@ class MainActivity : Activity() {
             ips.joinToString(", ")
         }
         val running = DeskKnockService.running
+        val paired = ChallengeServer.hasPairedHost(this)
+        updatePairButtonText()
         val activity = DeskKnockService.lastStatus
         val info = "Phone LAN IP: $ipText\nUDP port: ${Protocol.DEFAULT_PORT}\nService: $activity"
         val spannable = SpannableString(info)
@@ -402,9 +425,22 @@ class MainActivity : Activity() {
             )
         }
         infoView.text = spannable
-        statusView.text = if (running) "Listening" else "Stopped"
+        statusView.text = when {
+            running -> "Listening"
+            !paired -> "Not paired"
+            else -> "Stopped"
+        }
         statusView.setTextColor(accent)
         applyListenerButtonState(running)
+    }
+
+    private fun updatePairButtonText() {
+        if (!::pairButton.isInitialized) return
+        pairButton.text = if (ChallengeServer.hasPairedHost(this)) {
+            "Pair with another machine"
+        } else {
+            "Pair with Linux"
+        }
     }
 
     private fun showKey(info: DeskKnockCrypto.PublicKeyInfo) {
@@ -589,7 +625,8 @@ class MainActivity : Activity() {
 
     private fun applyListenerButtonState(running: Boolean) {
         if (!::startButton.isInitialized || !::stopButton.isInitialized) return
-        startButton.isEnabled = !running
+        val paired = ChallengeServer.hasPairedHost(this)
+        startButton.isEnabled = !running && paired
         stopButton.isEnabled = running
         // The active/enabled Start or Stop control stays raised (unpushed);
         // the inactive/disabled control stays pushed down (sunken).
@@ -667,6 +704,7 @@ class MainActivity : Activity() {
                 prefs.edit().putString(ChallengeServer.KEY_ALLOWED_LINUX_IP, joined).apply()
                 runOnUiThread {
                     if (::allowEdit.isInitialized) allowEdit.setText(joined)
+                    updatePairButtonText()
                     val wasRunning = DeskKnockService.running
                     if (!wasRunning) startListener()
                     toast(

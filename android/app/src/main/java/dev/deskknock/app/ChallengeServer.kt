@@ -157,19 +157,11 @@ class ChallengeServer(
         }
     }
 
-    private fun allowedLinuxIp(): String =
-        appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .getString(KEY_ALLOWED_LINUX_IP, "")
-            ?.trim()
-            .orEmpty()
-
     private fun sourceAllowed(address: InetAddress): Boolean {
-        val allowed = allowedLinuxIp()
-        if (allowed.isEmpty()) return true
+        val hosts = pairedHosts(appContext)
+        if (hosts.isEmpty()) return false
         val host = address.hostAddress ?: return false
-        return allowed.split(',', ' ', '\t', '\n', '\r')
-            .filter { it.isNotEmpty() }
-            .any { entry -> host.equals(entry, ignoreCase = true) }
+        return hosts.any { entry -> host.equals(entry, ignoreCase = true) }
     }
 
     /** Reserve a capture slot; returns false when rate-limited. */
@@ -387,6 +379,21 @@ class ChallengeServer(
         private const val TAG = "DeskKnockServer"
         const val PREFS_NAME = "deskknock_prefs"
         const val KEY_ALLOWED_LINUX_IP = "allowed_linux_ip"
+
+        fun pairedHosts(context: Context): List<String> {
+            val prefs = context.applicationContext.getSharedPreferences(
+                PREFS_NAME,
+                Context.MODE_PRIVATE,
+            )
+            return prefs.getString(KEY_ALLOWED_LINUX_IP, "")
+                ?.split(',', ' ', '\t', '\n', '\r')
+                ?.map { it.trim() }
+                ?.filter { it.isNotEmpty() }
+                ?: emptyList()
+        }
+
+        fun hasPairedHost(context: Context): Boolean =
+            pairedHosts(context).isNotEmpty()
 
         private const val MAX_CAPTURES_PER_SOURCE = 6
         private const val MAX_CAPTURES_GLOBAL = 12

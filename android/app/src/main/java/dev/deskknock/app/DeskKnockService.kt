@@ -48,6 +48,13 @@ class DeskKnockService : Service() {
 
     private fun startServer() {
         if (server != null) return
+        if (!ChallengeServer.hasPairedHost(this)) {
+            lastStatus = "Not paired - pair with Linux first"
+            postForegroundNotification(lastStatus)
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
+            return
+        }
         setAutoStart(true)
         lastStatus = "Starting listener..."
         postForegroundNotification(lastStatus)
