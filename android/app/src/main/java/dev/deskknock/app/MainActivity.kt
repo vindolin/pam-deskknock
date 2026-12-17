@@ -164,6 +164,15 @@ class MainActivity : Activity() {
             setPixelFontSize(9f)
             typeface = pixelFont
             stylePixelButton(R.drawable.btn_pixel_orange)
+            gravity = Gravity.CENTER
+            setCompoundDrawablesRelativeWithIntrinsicBounds(
+                0,
+                R.drawable.qrcode,
+                0,
+                0,
+            )
+            compoundDrawablePadding = dp(14)
+            setPadding(dp(32), dp(22), dp(32), dp(36))
             setOnClickListener {
                 startActivityForResult(
                     Intent(this@MainActivity, QrScanActivity::class.java),
