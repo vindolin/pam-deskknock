@@ -22,6 +22,9 @@ typedef struct {
     uint32_t max_extra_taps;
     uint32_t key_code;
     int debug;
+    char allowed_users[256];
+    char allowed_services[256];
+    int require_local_console;
 } dk_config_t;
 
 void dk_config_init(dk_config_t *cfg);
@@ -33,5 +36,11 @@ int dk_config_set_option(dk_config_t *cfg, const char *key, const char *value,
 int dk_config_load_file(dk_config_t *cfg, const char *path, char *err,
                         size_t errlen);
 int dk_config_validate(const dk_config_t *cfg, char *err, size_t errlen);
+/* 1 if name matches a comma/whitespace-separated list (empty list = allow). */
+int dk_config_name_allowed(const char *list, const char *name);
+/* Apply allowed_users / allowed_services / require_local_console policy.
+ * Empty lists and require_local_console=0 impose no restriction. */
+int dk_config_scope_allows(const dk_config_t *cfg, const char *user,
+                           const char *service, const char *rhost);
 
 #endif

@@ -893,35 +893,40 @@ static int create_backup(const char *backup_root, const char *pam_path,
         return -1;
     snprintf(info->dir, sizeof(info->dir), "%s", dir);
 
-    if (backup_path_abs(pam_path, info->pam_path, sizeof(info->pam_path)) != 0) {
-        snprintf(err, errlen, "PAM path too long: %.200s", pam_path);
-        return -1;
-    }
     struct stat st;
-    if (stat(pam_path, &st) == 0) {
-        info->pam_existed = 1;
-        info->pam_mode = st.st_mode & 07777;
-        info->pam_uid = st.st_uid;
-        info->pam_gid = st.st_gid;
-        char dst[PATH_MAX + 32];
-        snprintf(dst, sizeof(dst), "%s/pam.bak", dir);
-        if (copy_file_bytes(pam_path, dst, err, errlen) != 0)
+    if (pam_path && *pam_path) {
+        if (backup_path_abs(pam_path, info->pam_path,
+                            sizeof(info->pam_path)) != 0) {
+            snprintf(err, errlen, "PAM path too long: %.200s", pam_path);
             return -1;
+        }
+        if (stat(pam_path, &st) == 0) {
+            info->pam_existed = 1;
+            info->pam_mode = st.st_mode & 07777;
+            info->pam_uid = st.st_uid;
+            info->pam_gid = st.st_gid;
+            char dst[PATH_MAX + 32];
+            snprintf(dst, sizeof(dst), "%s/pam.bak", dir);
+            if (copy_file_bytes(pam_path, dst, err, errlen) != 0)
+                return -1;
+        }
     }
-    if (backup_path_abs(config_path, info->config_path,
-                        sizeof(info->config_path)) != 0) {
-        snprintf(err, errlen, "config path too long: %.200s", config_path);
-        return -1;
-    }
-    if (stat(config_path, &st) == 0) {
-        info->config_existed = 1;
-        info->config_mode = st.st_mode & 07777;
-        info->config_uid = st.st_uid;
-        info->config_gid = st.st_gid;
-        char dst[PATH_MAX + 32];
-        snprintf(dst, sizeof(dst), "%s/config.bak", dir);
-        if (copy_file_bytes(config_path, dst, err, errlen) != 0)
+    if (config_path && *config_path) {
+        if (backup_path_abs(config_path, info->config_path,
+                            sizeof(info->config_path)) != 0) {
+            snprintf(err, errlen, "config path too long: %.200s", config_path);
             return -1;
+        }
+        if (stat(config_path, &st) == 0) {
+            info->config_existed = 1;
+            info->config_mode = st.st_mode & 07777;
+            info->config_uid = st.st_uid;
+            info->config_gid = st.st_gid;
+            char dst[PATH_MAX + 32];
+            snprintf(dst, sizeof(dst), "%s/config.bak", dir);
+            if (copy_file_bytes(config_path, dst, err, errlen) != 0)
+                return -1;
+        }
     }
 
     sbuf_t meta = { 0 };
@@ -1123,14 +1128,26 @@ static int restore_backup_dir(const char *backup_root, const char *conf_opt,
      * to target a standard /etc/pam.d file (or an explicitly supplied
      * --pam-auth path), config has to be /etc/pam_deskknock.conf (or an
      * explicitly supplied --conf path), and both must be canonical absolute
-     * paths. */
-    if (!path_is_canonical_abs(info.pam_path) ||
-        !path_is_canonical_abs(info.config_path)) {
+     * paths.  A config-only backup may omit the PAM path and vice versa. */
+    int have_pam = info.pam_path[0] != '\0';
+    int have_conf = info.config_path[0] != '\0';
+    if ((!have_pam && info.pam_existed) ||
+        (!have_conf && info.config_existed)) {
+        snprintf(err, errlen, "inconsistent backup metadata");
+        free(latest);
+        return -1;
+    }
+    if (have_pam && !path_is_canonical_abs(info.pam_path)) {
         snprintf(err, errlen, "invalid restore paths in backup metadata");
         free(latest);
         return -1;
     }
-    if (!is_standard_pam_path(info.pam_path) &&
+    if (have_conf && !path_is_canonical_abs(info.config_path)) {
+        snprintf(err, errlen, "invalid restore paths in backup metadata");
+        free(latest);
+        return -1;
+    }
+    if (have_pam && !is_standard_pam_path(info.pam_path) &&
         !path_matches_arg(info.pam_path, pam_opt)) {
         snprintf(err, errlen,
                  "backup PAM path %.200s is not an allowed restore target",
@@ -1138,7 +1155,7 @@ static int restore_backup_dir(const char *backup_root, const char *conf_opt,
         free(latest);
         return -1;
     }
-    if (strcmp(info.config_path, DK_DEFAULT_CONF) != 0 &&
+    if (have_conf && strcmp(info.config_path, DK_DEFAULT_CONF) != 0 &&
         !path_matches_arg(info.config_path, conf_opt)) {
         snprintf(err, errlen,
                  "backup config path %.200s is not an allowed restore target",
@@ -1161,7 +1178,7 @@ static int restore_backup_dir(const char *backup_root, const char *conf_opt,
     info.config_mode = sanitize_restore_mode(info.config_mode);
     if ((info.pam_existed &&
          verify_restore_target(info.pam_path, err, errlen) != 0) ||
-        verify_restore_target(info.config_path, err, errlen) != 0) {
+        (have_conf && verify_restore_target(info.config_path, err, errlen) != 0)) {
         free(latest);
         return -1;
     }
@@ -1329,6 +1346,12 @@ static int write_config_text(const dk_config_t *cfg, sbuf_t *out)
     sb_appendf(out, "retries = %u\n", (unsigned)cfg->retries);
     sb_appendf(out, "key_code = %u\n", (unsigned)cfg->key_code);
     sb_appendf(out, "debug = %s\n", cfg->debug ? "true" : "false");
+    if (cfg->allowed_users[0])
+        sb_appendf(out, "allowed_users = %s\n", cfg->allowed_users);
+    if (cfg->allowed_services[0])
+        sb_appendf(out, "allowed_services = %s\n", cfg->allowed_services);
+    if (cfg->require_local_console)
+        sb_appendf(out, "require_local_console = true\n");
     return 0;
 }
 
@@ -2894,7 +2917,10 @@ static void usage(FILE *f)
             "  --min-taps N             Minimum taps\n"
             "  --max-taps N             Maximum taps\n"
             "  --max-extra-taps N       Extra phone events allowed\n"
-            "  --key-code CODE          Linux key code or KEY_* name\n"
+            "  --key-code CODE          Linux key code or KEY_* name (overrides)\n"
+            "  --allowed-users LIST     Restrict PAM users (comma-separated)\n"
+            "  --allowed-services LIST  Restrict PAM services (comma-separated)\n"
+            "  --require-local-console  Reject PAM requests with PAM_RHOST set\n"
             "  --debug                  Verbose logging\n"
             "  --yes                    Non-interactive (requires required options)\n"
             "  --dry-run                Plan and print PAM preview without writing\n"
@@ -3169,12 +3195,13 @@ static int detect_local_ipv4(char *out, size_t cap)
     return 0;
 }
 
-static int do_pair(const char *conf_path, const char *pair_ip_opt,
-                   uint16_t pair_port_opt, int timeout_s, int yes)
+static int do_pair(const char *conf_path, const char *backup_root,
+                   const char *pair_ip_opt, uint16_t pair_port_opt,
+                   int timeout_s, int yes)
 {
 #if !defined(HAVE_QRENCODE)
-    (void)conf_path; (void)pair_ip_opt; (void)pair_port_opt;
-    (void)timeout_s; (void)yes;
+    (void)conf_path; (void)backup_root; (void)pair_ip_opt;
+    (void)pair_port_opt; (void)timeout_s; (void)yes;
     fprintf(stderr,
             "Pairing mode needs libqrencode (install libqrencode-dev and rebuild).\n");
     return 1;
@@ -3324,6 +3351,17 @@ static int do_pair(const char *conf_path, const char *pair_ip_opt,
             write_it = 1;
     }
     if (write_it) {
+        struct stat cst;
+        if (stat(conf_path, &cst) == 0) {
+            backup_info_t binfo;
+            char berr[256] = { 0 };
+            if (create_backup(backup_root, NULL, conf_path, &binfo, berr,
+                              sizeof(berr)) != 0) {
+                fprintf(stderr, "config backup failed: %s\n", berr);
+                return 1;
+            }
+            printf("Backed up existing config to %s\n", binfo.dir);
+        }
         sbuf_t text = { 0 };
         write_config_text(&cfg, &text);
         char werr[256] = { 0 };
@@ -3405,6 +3443,15 @@ int main(int argc, char **argv)
             force = 1;
         } else if (strcmp(a, "--debug") == 0) {
             debug = 1;
+        } else if (strcmp(a, "--require-local-console") == 0) {
+            if (nov >= sizeof(ov) / sizeof(ov[0])) {
+                fprintf(stderr, "too many overrides\n");
+                return 2;
+            }
+            snprintf(ov_keys[nov], sizeof(ov_keys[nov]), "require_local_console");
+            ov[nov].key = ov_keys[nov];
+            ov[nov].value = "true";
+            nov++;
         } else if (strcmp(a, "--no-tui") == 0) {
             g_ui.no_tui = 1;
         } else if (strcmp(a, "--discover") == 0) {
@@ -3427,7 +3474,9 @@ int main(int argc, char **argv)
                     strcmp(a, "--min-taps") == 0 ||
                     strcmp(a, "--max-taps") == 0 ||
                     strcmp(a, "--max-extra-taps") == 0 ||
-                    strcmp(a, "--key-code") == 0)) {
+                    strcmp(a, "--key-code") == 0 ||
+                    strcmp(a, "--allowed-users") == 0 ||
+                    strcmp(a, "--allowed-services") == 0)) {
             if (nov >= sizeof(ov) / sizeof(ov[0])) {
                 fprintf(stderr, "too many overrides\n");
                 return 2;
@@ -3456,7 +3505,8 @@ int main(int argc, char **argv)
     if (mode_discover)
         return do_discover();
     if (mode_pair)
-        return do_pair(conf_path, pair_ip, pair_port, pair_timeout, yes);
+        return do_pair(conf_path, backup_root, pair_ip, pair_port,
+                       pair_timeout, yes);
     if (mode_restore) {
         char err[512] = { 0 };
         if (restore_backup_dir(backup_root, conf_path, pam_opt, err,

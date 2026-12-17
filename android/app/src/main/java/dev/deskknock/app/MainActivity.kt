@@ -658,7 +658,15 @@ class MainActivity : Activity() {
                 prefs.edit().putString(ChallengeServer.KEY_ALLOWED_LINUX_IP, joined).apply()
                 runOnUiThread {
                     if (::allowEdit.isInitialized) allowEdit.setText(joined)
-                    toast("Paired with ${qr.ip}. Keep the listener running on the phone.")
+                    val wasRunning = DeskKnockService.running
+                    if (!wasRunning) startListener()
+                    toast(
+                        if (wasRunning) {
+                            "Paired with ${qr.ip}"
+                        } else {
+                            "Paired with ${qr.ip}. Listener started."
+                        },
+                    )
                 }
             } catch (e: Exception) {
                 runOnUiThread { toast("Pairing failed: ${e.message}") }

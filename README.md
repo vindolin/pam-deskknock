@@ -228,7 +228,10 @@ A debug APK built during this session is at `dist/DeskKnock-debug.apk`.
    scan the QR, then confirm. The phone signs the pairing nonce with its
    Keystore key, the Linux tool verifies it, prints/writes `phone_ip`,
    `phone_port`, and `public_key_b64` to `/etc/pam_deskknock.conf`, and the
-   phone adds the Linux host IP to its allowed-peer list.
+   phone adds the Linux host IP to its allowed-peer list and starts the
+   listener automatically if it was not already running. If the config file
+   already exists, `--pair` backs it up under the backup directory before
+   overwriting it.
    Alternatively, open **Advanced ▾** in the app, tap **Copy config**, and
    paste the snippet into `/etc/pam_deskknock.conf` manually. If you use mDNS
    discovery, compare the key fingerprint shown by the wizard with the
@@ -280,7 +283,10 @@ rejected, and invalid values fail closed (the module falls back to password).
 | `retries`           | `2`                  | Max retransmissions (0..5).                                                                    |
 | `max_extra_taps`    | `2`                  | Max extra phone-side ring events tolerated by interval subsequence matching (0..4).            |
 | `key_code`          | `KEY_RIGHTCTRL` (97) | Numeric Linux key code or common `KEY_*` name (`KEY_LEFTCTRL`, `KEY_RIGHTALT`, `KEY_F12`, …). |
-| `debug`             | `false`              | Verbose logging.                                                                               |
+| `allowed_users`     | (any)                | Comma/space-separated PAM usernames allowed to use DeskKnock (optional scope policy).          |
+| `allowed_services`  | (any)                | Comma/space-separated PAM service names allowed to use DeskKnock (e.g. `sudo,gdm-password`).   |
+| `require_local_console` | `false`          | Reject PAM requests with a non-empty `PAM_RHOST` (e.g. SSH); local requests pass.             |
+| `debug`             | `false`              | Verbose logging (includes actual PAM user/service/RHOST for policy setup).                     |
 
 ## Console setup wizard on a new machine
 
@@ -332,7 +338,8 @@ Flags for unattended use: `--yes --skip-test --force`, `--conf`, `--pam-auth`,
 `--backup-dir`, `--phone-ip`, `--phone-port`, `--public-key-b64`,
 `--public-key-file`, `--window-ms`, `--tolerance-ms`, `--min-taps`,
 `--max-taps`, `--max-extra-taps`, `--key-code`, `--dry-run`,
-`--no-discover`, `--no-tui`, `--pair-ip`, `--pair-port`, `--pair-timeout`. The `--pair` mode
+`--no-discover`, `--no-tui`, `--pair-ip`, `--pair-port`, `--pair-timeout`,
+`--allowed-users`, `--allowed-services`, `--require-local-console`. The `--pair` mode
 shows a one-time QR for the app's **Pair with Linux** scanner and verifies the
 phone's signed pairing response (use `--yes` to write the resulting config
 without prompting). The `--try` mode runs one live tap test using the
@@ -414,11 +421,15 @@ also useful for a firewall/packet-path check before relying on the phone.
   not run the listener while unattended or bind the key to user authentication
   (`setUserAuthenticationRequired(true)`) and accept that the phone must be
   unlocked to unlock the desktop.
-- **PAM account/service scope:** the module authenticates physical co-presence
-  only; it does not call `pam_get_user` or restrict which PAM service/account
-  uses it. A successful proof authenticates whichever account the PAM stack is
-  authenticating (e.g. `sudo`, greeter, login). Enable it only in local-console
-  unlock stacks you intend to cover, not in remote services such as `sshd`.
+- **PAM account/service scope:** by default the module authenticates physical
+  co-presence only and applies to whichever account/service uses the stack.
+  Optional config options restrict it: `allowed_users`, `allowed_services`, and
+  `require_local_console` (rejects any request with a non-empty `PAM_RHOST`,
+  e.g. SSH). A scope mismatch returns `PAM_IGNORE` so the password stack still
+  runs; enable `debug = true` to log the actual user/service/RHOST while
+  configuring the lists. A successful proof still authenticates whichever
+  allowed account is being asked about, so use one phone/key per user or only
+  allow one account on a shared machine.
 - **No input grabbing:** the module opens evdev devices read-only without
   `EVIOCGRAB`, so typing, lockscreen input, and other applications are
   unaffected.

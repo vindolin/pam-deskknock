@@ -273,6 +273,7 @@ Example for `nonce = 00 01 ... 1f` and deltas `[0, 214, 431, 655]`:
 
 | Condition | Internal status | PAM result |
 |---|---|---|
+| Scope policy mismatch (`allowed_users`/`allowed_services`/`require_local_console`) | — | `PAM_IGNORE` |
 | Valid signature, matching taps | `ok` | `PAM_SUCCESS` |
 | Valid signature, tap count/timing mismatch or too few Linux taps | `too_few_taps`, `tap_count_mismatch`, `tap_mismatch` | `PAM_AUTH_ERR` |
 | Timeout, network, key/config error, any remote error packet (including `too_few_taps`), only malformed/bad-signature packets received, or `Esc` pressed during capture | `timeout`, `network_error`, `key_error`, `config_error`, `remote_error`, `malformed_packet`, `bad_signature`, `aborted`, … | `PAM_IGNORE` |

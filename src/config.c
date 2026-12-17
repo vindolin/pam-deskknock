@@ -212,6 +212,31 @@ int dk_config_set_option(dk_config_t *cfg, const char *key, const char *value,
             return -1;
         }
         cfg->debug = b;
+    } else if (strcmp(key, "allowed_users") == 0 ||
+               strcmp(key, "allowed_services") == 0) {
+        int is_users = strcmp(key, "allowed_users") == 0;
+        char *dst = is_users ? cfg->allowed_users : cfg->allowed_services;
+        size_t cap = is_users ? sizeof(cfg->allowed_users)
+                              : sizeof(cfg->allowed_services);
+        if (strlen(value) >= cap) {
+            set_err(err, errlen, "%s list is too long", key);
+            return -1;
+        }
+        for (const char *p = value; *p; p++) {
+            if ((unsigned char)*p < 0x20 || (unsigned char)*p == 0x7f) {
+                set_err(err, errlen, "%s contains control characters", key);
+                return -1;
+            }
+        }
+        snprintf(dst, cap, "%s", value);
+    } else if (strcmp(key, "require_local_console") == 0) {
+        int b = 0;
+        if (parse_bool(value, &b) != 0) {
+            set_err(err, errlen, "invalid require_local_console value '%s'",
+                    value);
+            return -1;
+        }
+        cfg->require_local_console = b;
     } else {
         set_err(err, errlen, "unknown option '%s'", key);
         return -1;
@@ -323,6 +348,46 @@ int dk_config_load_file(dk_config_t *cfg, const char *path, char *err,
     if (rc != 0)
         return -1;
     return dk_config_validate(cfg, err, errlen);
+}
+
+int dk_config_name_allowed(const char *list, const char *name)
+{
+    if (!list || !*list)
+        return 1;
+    if (!name || !*name)
+        return 0;
+    const char *p = list;
+    while (*p) {
+        while (*p == ',' || isspace((unsigned char)*p))
+            p++;
+        if (!*p)
+            break;
+        const char *start = p;
+        while (*p && *p != ',' && !isspace((unsigned char)*p))
+            p++;
+        size_t len = (size_t)(p - start);
+        if (strlen(name) == len && memcmp(name, start, len) == 0)
+            return 1;
+    }
+    return 0;
+}
+
+int dk_config_scope_allows(const dk_config_t *cfg, const char *user,
+                           const char *service, const char *rhost)
+{
+    if (!cfg)
+        return 0;
+    if (cfg->allowed_users[0]) {
+        if (!user || !dk_config_name_allowed(cfg->allowed_users, user))
+            return 0;
+    }
+    if (cfg->allowed_services[0]) {
+        if (!service || !dk_config_name_allowed(cfg->allowed_services, service))
+            return 0;
+    }
+    if (cfg->require_local_console && rhost && *rhost)
+        return 0;
+    return 1;
 }
 
 int dk_config_validate(const dk_config_t *cfg, char *err, size_t errlen)

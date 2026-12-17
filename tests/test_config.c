@@ -183,11 +183,44 @@ static void test_untrusted_config_file(void)
     unlink(realpath_buf);
 }
 
+static void test_scope_policy(void)
+{
+    dk_config_t c;
+    dk_config_init(&c);
+    char oerr[128] = { 0 };
+    CHECK(dk_config_scope_allows(&c, "alice", "sudo", NULL) == 1);
+    CHECK(dk_config_set_option(&c, "allowed_users", "alice, bob", oerr,
+                               sizeof(oerr)) == 0);
+    CHECK(dk_config_name_allowed(c.allowed_users, "alice") == 1);
+    CHECK(dk_config_name_allowed(c.allowed_users, "bob") == 1);
+    CHECK(dk_config_name_allowed(c.allowed_users, "carol") == 0);
+    CHECK(dk_config_name_allowed(c.allowed_users, "ali") == 0);
+    CHECK(dk_config_scope_allows(&c, "alice", "sudo", NULL) == 1);
+    CHECK(dk_config_scope_allows(&c, "carol", "sudo", NULL) == 0);
+    CHECK(dk_config_scope_allows(&c, NULL, "sudo", NULL) == 0);
+    CHECK(dk_config_set_option(&c, "allowed_services",
+                               "sudo, gdm-password", oerr, sizeof(oerr)) == 0);
+    CHECK(dk_config_scope_allows(&c, "bob", "sudo", NULL) == 1);
+    CHECK(dk_config_scope_allows(&c, "bob", "sshd", NULL) == 0);
+    CHECK(dk_config_scope_allows(&c, "bob", NULL, NULL) == 0);
+    CHECK(dk_config_set_option(&c, "require_local_console", "true", oerr,
+                               sizeof(oerr)) == 0);
+    CHECK(dk_config_scope_allows(&c, "bob", "gdm-password", NULL) == 1);
+    CHECK(dk_config_scope_allows(&c, "bob", "gdm-password", "") == 1);
+    CHECK(dk_config_scope_allows(&c, "bob", "gdm-password", "10.0.0.5") == 0);
+    CHECK(dk_config_set_option(&c, "allowed_users", "", oerr,
+                               sizeof(oerr)) == 0);
+    CHECK(dk_config_set_option(&c, "allowed_services", "", oerr,
+                               sizeof(oerr)) == 0);
+    CHECK(dk_config_scope_allows(&c, "carol", "sshd", "10.0.0.5") == 0);
+}
+
 int main(void)
 {
     test_defaults();
     test_valid_file();
     test_invalid_file();
     test_untrusted_config_file();
+    test_scope_policy();
     return TEST_SUMMARY();
 }

@@ -204,6 +204,33 @@ PAM_DESKKNOCK_EXPORT int pam_sm_authenticate(pam_handle_t *pamh, int flags,
         goto out;
     }
 
+    /* Optional account/service scope policy.  A scope mismatch is not a
+     * proof failure: return PAM_IGNORE so the password stack still runs. */
+    const void *item = NULL;
+    const char *service = NULL;
+    const char *rhost = NULL;
+    const char *user = NULL;
+    if (pam_get_item(pamh, PAM_SERVICE, &item) == PAM_SUCCESS && item)
+        service = item;
+    item = NULL;
+    if (pam_get_item(pamh, PAM_RHOST, &item) == PAM_SUCCESS && item)
+        rhost = item;
+    if (cfg.allowed_users[0]) {
+        if (pam_get_user(pamh, &user, NULL) != PAM_SUCCESS)
+            user = NULL;
+    }
+    dk_log(DK_LOG_DEBUG, "PAM scope: user=%s service=%s rhost=%s",
+           user ? user : "(not checked)", service ? service : "(unknown)",
+           rhost ? rhost : "(local)");
+    if (!dk_config_scope_allows(&cfg, user, service, rhost)) {
+        dk_log(DK_LOG_INFO,
+               "authentication not permitted by scope policy "
+               "(user=%s service=%s rhost=%s)",
+               user ? user : "(any)", service ? service : "(unknown)",
+               rhost ? rhost : "(local)");
+        goto out;
+    }
+
     dk_capture_t *cap = dk_capture_create(cfg.key_code);
     if (!cap) {
         dk_log(DK_LOG_ERR, "out of memory");

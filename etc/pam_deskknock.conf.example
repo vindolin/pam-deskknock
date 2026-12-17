@@ -43,5 +43,11 @@ max_extra_taps = 2
 # Linux evdev key to tap: numeric key code or a common KEY_* name.
 key_code = KEY_RIGHTCTRL
 
+# Optional PAM scope policy (empty lists = allow any user/service).
+# A mismatch returns PAM_IGNORE so the password stack still runs.
+# allowed_users = alice,bob
+# allowed_services = sudo,gdm-password,login
+# require_local_console = true
+
 # Verbose logging to syslog (or stderr for the tools).
 debug = false

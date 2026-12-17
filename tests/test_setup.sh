@@ -226,7 +226,31 @@ fi
 [ ! -e "$TMP/pair-missing.conf" ] || fail "--pair wrote config on timeout"
 pass "--pair timeout handling"
 
-# --- 13. ncurses TUI smoke test via PTY ---
+# --- 13. Config-only backup restore (used before --pair overwrites config) ---
+CONLY="$TMP/config-only.conf"
+CBK="$TMP/config-only-backups"
+printf 'old-config\n' > "$CONLY"
+mkdir -p "$CBK/20260101-000000"
+echo 20260101-000000 > "$CBK/LATEST"
+printf 'restored-config\n' > "$CBK/20260101-000000/config.bak"
+cat > "$CBK/20260101-000000/meta" <<EOF
+pam_path=
+pam_existed=0
+pam_mode=0644
+pam_uid=0
+pam_gid=0
+config_path=$CONLY
+config_existed=1
+config_mode=0640
+config_uid=0
+config_gid=0
+EOF
+./build/deskknock-setup --restore --backup-dir "$CBK" --conf "$CONLY" \
+    > "$TMP/configonly.out" 2>&1
+grep -q 'restored-config' "$CONLY" || fail "config-only restore failed"
+pass "config-only restore"
+
+# --- 14. ncurses TUI smoke test via PTY ---
 DK_TEST_PUB="$PUB" python3 tests/test_setup_tui.py
 
 echo "test_setup: all checks passed"
