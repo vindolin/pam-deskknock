@@ -215,6 +215,11 @@ class MainActivity : Activity() {
             setOnClickListener {
                 val show = advancedPanel.visibility != View.VISIBLE
                 advancedPanel.visibility = if (show) View.VISIBLE else View.GONE
+                setBackgroundResource(
+                    if (show) R.drawable.btn_pixel_pink_pressed
+                    else R.drawable.btn_pixel_pink,
+                )
+                translationY = if (show) dp(3).toFloat() else 0f
             }
         }
         root.addView(
