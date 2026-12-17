@@ -1,8 +1,17 @@
 # pam_deskknock
 
 <p align="center">
-  <img src="docs/screenshot.png?v=3" alt="DeskKnock Android app" width="640">
+  <img src="docs/screenshot.png?v=4" alt="DeskKnock Android app" width="640">
 </p>
+
+<table align="center" cellpadding="12" cellspacing="0">
+  <tr>
+    <td align="center"><img src="docs/screenshots/main-listening.png" width="180" alt="Listening"><br><sub>Listening</sub></td>
+    <td align="center"><img src="docs/screenshots/main-stopped.png" width="180" alt="Stopped (paired)"><br><sub>Stopped (paired)</sub></td>
+    <td align="center"><img src="docs/screenshots/advanced-open.png" width="180" alt="Advanced expanded"><br><sub>Advanced expanded</sub></td>
+    <td align="center"><img src="docs/screenshots/not-paired.png" width="180" alt="Not paired"><br><sub>Not paired</sub></td>
+  </tr>
+</table>
 
 `pam_deskknock` is a local-first Linux PAM authentication module that unlocks a
 desktop by proving **physical co-presence** with an Android phone resting on
