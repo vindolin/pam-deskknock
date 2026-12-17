@@ -284,12 +284,22 @@ class ChallengeServer(
             override fun onSensorChanged(event: SensorEvent) {
                 if (useRawAccel) {
                     if (event.sensor.type == Sensor.TYPE_ACCELEROMETER) {
-                        rawDetector?.addSample(event.timestamp, event.values[2])
+                        rawDetector?.addSample(
+                            event.timestamp,
+                            event.values[0],
+                            event.values[1],
+                            event.values[2],
+                        )
                     }
                 } else {
                     if (event.sensor.type == Sensor.TYPE_LINEAR_ACCELERATION) {
                         synchronized(this) {
-                            envelopeDetector?.onSample(event.timestamp, event.values[2])
+                            envelopeDetector?.onSample(
+                                event.timestamp,
+                                event.values[0],
+                                event.values[1],
+                                event.values[2],
+                            )
                         }
                     }
                 }

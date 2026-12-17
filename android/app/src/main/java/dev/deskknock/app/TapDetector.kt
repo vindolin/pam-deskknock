@@ -67,11 +67,16 @@ class TapDetector(
         lastEmitNs == Long.MIN_VALUE || timestampNs - lastEmitNs >= refractoryNs
 
     fun onSample(timestampNs: Long, z: Float) {
-        if (!z.isFinite()) return
-        val a = abs(z)
+        onSample(timestampNs, 0f, 0f, z)
+    }
+
+    fun onSample(timestampNs: Long, x: Float, y: Float, z: Float) {
+        if (!x.isFinite() || !y.isFinite() || !z.isFinite()) return
+        val magnitude = sqrt(x.toDouble() * x + y.toDouble() * y + z.toDouble() * z).toFloat()
+        val a = abs(magnitude)
         if (a > maxAbsZ) maxAbsZ = a
 
-        energyWindow[windowPos] = z.toDouble() * z.toDouble()
+        energyWindow[windowPos] = magnitude.toDouble() * magnitude.toDouble()
         windowPos = (windowPos + 1) % windowSamples
         if (windowCount < windowSamples) windowCount++
         var sum = 0.0

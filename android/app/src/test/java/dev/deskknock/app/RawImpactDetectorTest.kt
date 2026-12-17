@@ -49,6 +49,38 @@ class RawImpactDetectorTest {
     }
 
     @Test
+    fun detectsImpactsWhenPhoneIsVerticalOnAStand() {
+        // Gravity along Y, desk vibration arriving mostly along X/Z.
+        val detector = RawImpactDetector()
+        val dt = 2.5
+        val startNs = 1_000_000_000L
+        val taps = intArrayOf(600, 770, 940, 1120)
+        var t = 0.0
+        while (t <= 2000.0) {
+            var x = 0.01 * sin(2.0 * PI * 7.0 * t / 1000.0)
+            val y = 9.81
+            var z = 0.01 * cos(2.0 * PI * 5.0 * t / 1000.0)
+            for (tap in taps) {
+                val dtMs = t - tap
+                if (dtMs >= 0.0 && dtMs < 250.0) {
+                    val impulse = 3.2 * exp(-dtMs / 35.0) *
+                        cos(2.0 * PI * 22.0 * dtMs / 1000.0)
+                    x += impulse * 0.7
+                    z += impulse * 0.5
+                }
+            }
+            val tsNs = startNs + (t * 1_000_000.0).toLong()
+            detector.addSample(tsNs, x.toFloat(), y.toFloat(), z.toFloat())
+            t += dt
+        }
+        val deltas = detector.detectDeltasMs()
+        assertEquals(4, deltas.size)
+        for (i in 1 until deltas.size) {
+            assertTrue(abs((deltas[i] - deltas[i - 1]) - 170) <= 20)
+        }
+    }
+
+    @Test
     fun quietSignalHasNoImpacts() {
         assertEquals(0, generate(intArrayOf(), 2500).size)
     }

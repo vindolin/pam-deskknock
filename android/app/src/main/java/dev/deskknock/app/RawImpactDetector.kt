@@ -2,6 +2,7 @@ package dev.deskknock.app
 
 import kotlin.math.abs
 import kotlin.math.exp
+import kotlin.math.sqrt
 
 /**
  * Impact detector for the 400 Hz raw accelerometer stream.
@@ -26,17 +27,28 @@ class RawImpactDetector(
     private val maxTaps: Int = Protocol.MAX_TAPS,
 ) {
     private val timestampsNs = ArrayList<Long>(2048)
+    private val xValues = ArrayList<Float>(2048)
+    private val yValues = ArrayList<Float>(2048)
     private val zValues = ArrayList<Float>(2048)
 
     fun reset() {
         timestampsNs.clear()
+        xValues.clear()
+        yValues.clear()
         zValues.clear()
     }
 
+    /** Single-axis convenience overload (kept for tests/backward compatibility). */
     fun addSample(timestampNs: Long, z: Float) {
-        if (!z.isFinite()) return
+        addSample(timestampNs, 0f, 0f, z)
+    }
+
+    fun addSample(timestampNs: Long, x: Float, y: Float, z: Float) {
+        if (!x.isFinite() || !y.isFinite() || !z.isFinite()) return
         if (timestampsNs.size >= 8192) return
         timestampsNs.add(timestampNs)
+        xValues.add(x)
+        yValues.add(y)
         zValues.add(z)
     }
 
@@ -47,15 +59,24 @@ class RawImpactDetector(
         if (n < 5) return IntArray(0)
 
         val residual = DoubleArray(n)
-        var gravity = zValues[0].toDouble()
+        var gx = xValues[0].toDouble()
+        var gy = yValues[0].toDouble()
+        var gz = zValues[0].toDouble()
         residual[0] = 0.0
         var previousTs = timestampsNs[0]
         for (i in 1 until n) {
             val dt = (timestampsNs[i] - previousTs).coerceIn(500_000L, 50_000_000L)
             val alpha = 1.0 - exp(-dt.toDouble() / highPassTauNs)
+            val x = xValues[i].toDouble()
+            val y = yValues[i].toDouble()
             val z = zValues[i].toDouble()
-            residual[i] = z - gravity
-            gravity += alpha * (z - gravity)
+            val dx = x - gx
+            val dy = y - gy
+            val dz = z - gz
+            residual[i] = sqrt(dx * dx + dy * dy + dz * dz)
+            gx += alpha * dx
+            gy += alpha * dy
+            gz += alpha * dz
             previousTs = timestampsNs[i]
         }
 
