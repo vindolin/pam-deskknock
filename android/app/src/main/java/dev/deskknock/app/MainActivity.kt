@@ -673,7 +673,7 @@ class MainActivity : Activity() {
     private fun showKey(info: DeskKnockCrypto.PublicKeyInfo) {
         keyInfo = info
         keyView.text = info.spkiBase64
-        val label = "Key fingerprint (compare with deskknock-setup):\n"
+        val label = "Key fingerprint\n(compare with deskknock-setup):\n"
         val fpText = label + info.fingerprint
         val spannable = SpannableString(fpText)
         val redStart = label.indexOf("(compare with deskknock-setup)")
