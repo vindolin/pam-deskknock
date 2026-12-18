@@ -1613,7 +1613,7 @@ static void tui_draw_steps(void)
         int done = (g_ui.step > i + 1);
         attr_t at = 0;
         if (current)
-            at = g_ui.colors ? (ui_pair_attr(PAIR_HILITE) | A_BOLD)
+            at = g_ui.colors ? (ui_pair_attr(PAIR_HOT) | A_BOLD)
                              : (A_REVERSE | A_BOLD);
         else if (done)
             at = ui_pair_attr(PAIR_OK);
@@ -1731,6 +1731,16 @@ static attr_t tui_line_attr(const char *line)
         return ui_pair_attr(PAIR_WARN);
     if (strstr(line, "[FAIL]"))
         return ui_pair_attr(PAIR_FAIL);
+    if (strstr(line, "[INFO]"))
+        return ui_pair_attr(PAIR_TITLE);
+    if (strncmp(line, "Phone:", 6) == 0 ||
+        strncmp(line, "Paired Linux:", 13) == 0 ||
+        strncmp(line, "Prompt:", 7) == 0 ||
+        strncmp(line, "Tuning:", 7) == 0 ||
+        strncmp(line, "Scope:", 6) == 0 ||
+        strncmp(line, "Key:", 4) == 0 ||
+        strncmp(line, "Key fingerprint", 15) == 0)
+        return ui_pair_attr(PAIR_TITLE);
     return 0;
 }
 
@@ -2215,7 +2225,10 @@ static int tui_menu(const char *title, const char *question,
                 mvprintw(y, 2, " > %2d. %.*s", idx + 1, COLS - 12, items[idx]);
                 attroff(focus);
             } else {
-                mvprintw(y, 2, "   %2d. %.*s", idx + 1, COLS - 12, items[idx]);
+                attron(ui_pair_attr(PAIR_TITLE) | A_BOLD);
+                mvprintw(y, 2, "   %2d.", idx + 1);
+                attroff(ui_pair_attr(PAIR_TITLE) | A_BOLD);
+                mvprintw(y, 8, " %.*s", COLS - 12, items[idx]);
             }
         }
         if (n > rows) {
@@ -2410,7 +2423,8 @@ static int tui_live_test(const dk_config_t *cfg, int repeat_mode)
 
         tui_center(row_prompt,
                    "Tap Right Ctrl 4-5 times firmly on the desk (~200 ms apart)",
-                   A_BOLD);
+                   g_ui.colors ? (ui_pair_attr(PAIR_ACCENT) | A_BOLD)
+                               : (A_REVERSE | A_BOLD));
         if (now < window_end) {
             static const char *pulse_frames[] = {
                 "(   TAP   )", "((  TAP  ))", "((( TAP )))", "((  TAP  ))",
@@ -2682,8 +2696,16 @@ static int tui_checklist(const char *title, const char *question,
                          checked[idx] ? 'x' : ' ', COLS - 12, items[idx]);
                 attroff(focus);
             } else {
-                mvprintw(y, 2, "   [%c] %.*s",
-                         checked[idx] ? 'x' : ' ', COLS - 12, items[idx]);
+                attr_t ck = ui_pair_attr(checked[idx] ? PAIR_OK : PAIR_WARN) |
+                            (checked[idx] ? A_BOLD : A_DIM);
+                attron(ck);
+                mvprintw(y, 2, "   [%c]", checked[idx] ? 'x' : ' ');
+                attroff(ck);
+                if (!checked[idx])
+                    attron(A_DIM);
+                mvprintw(y, 8, " %.*s", COLS - 12, items[idx]);
+                if (!checked[idx])
+                    attroff(A_DIM);
             }
         }
         char foot[256];
