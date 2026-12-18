@@ -15,7 +15,8 @@ import kotlin.math.sin
 
 /**
  * Draws the DeskKnock banner in nine character strips taken from the guides in
- * scratchpad/banner2.psd and ripples them left-to-right when desk impacts arrive.
+ * scratchpad/banner2.psd. A gentle wave keeps moving while the GUI is open,
+ * and each detected vibration makes the characters jump.
  */
 class BannerWaveView(context: Context) : View(context) {
     private val banner: Bitmap = BitmapFactory.decodeResource(
@@ -24,25 +25,28 @@ class BannerWaveView(context: Context) : View(context) {
         BitmapFactory.Options().apply { inScaled = false },
     )
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-    private val waveStarts = ArrayList<Long>()
+    private val jumpStarts = ArrayList<Long>()
     private val density = context.resources.displayMetrics.density
-    private val amplitudePx = 8f * density
+    private val jumpHeightPx = 10f * density
     private val ambientAmplitudePx = 3f * density
-    private val maxLiftPx = 16f * density
+    private val maxLiftPx = 18f * density
     private var ambientActive = false
     private var ambientStartMs = 0L
+    private var lastJumpMs = 0L
 
-    fun knock() {
+    fun jump() {
         val now = SystemClock.uptimeMillis()
-        waveStarts.removeAll { now - it >= WAVE_TOTAL_MS }
-        waveStarts.add(now)
-        while (waveStarts.size > MAX_CONCURRENT_WAVES) waveStarts.removeAt(0)
+        if (now - lastJumpMs < JUMP_DEBOUNCE_MS) return
+        lastJumpMs = now
+        jumpStarts.removeAll { now - it >= JUMP_TOTAL_MS }
+        jumpStarts.add(now)
+        while (jumpStarts.size > MAX_CONCURRENT_JUMPS) jumpStarts.removeAt(0)
         invalidate()
     }
 
-    fun clearWaves() {
-        if (waveStarts.isNotEmpty()) {
-            waveStarts.clear()
+    fun clearJumps() {
+        if (jumpStarts.isNotEmpty()) {
+            jumpStarts.clear()
             invalidate()
         }
     }
@@ -75,8 +79,8 @@ class BannerWaveView(context: Context) : View(context) {
     override fun onDraw(canvas: Canvas) {
         if (banner.isRecycled || banner.width <= 0) return
         val now = SystemClock.uptimeMillis()
-        while (waveStarts.isNotEmpty() && now - waveStarts.first() >= WAVE_TOTAL_MS) {
-            waveStarts.removeAt(0)
+        while (jumpStarts.isNotEmpty() && now - jumpStarts.first() >= JUMP_TOTAL_MS) {
+            jumpStarts.removeAt(0)
         }
         val offsets = FloatArray(CHAR_COUNT)
         if (ambientActive) {
@@ -86,14 +90,14 @@ class BannerWaveView(context: Context) : View(context) {
                 offsets[i] += ambientAmplitudePx * sin(phase)
             }
         }
-        if (waveStarts.isNotEmpty()) {
-            for (start in waveStarts) {
+        if (jumpStarts.isNotEmpty()) {
+            for (start in jumpStarts) {
                 val elapsed = (now - start).toFloat()
                 for (i in 0 until CHAR_COUNT) {
-                    val local = (elapsed - i * STAGGER_MS) / PULSE_MS
+                    val local = (elapsed - i * JUMP_STAGGER_MS) / JUMP_MS
                     if (local > 0f && local < 1f) {
                         val hump = sin(local * PI).toFloat()
-                        offsets[i] -= amplitudePx * hump
+                        offsets[i] -= jumpHeightPx * hump
                     }
                 }
             }
@@ -122,7 +126,7 @@ class BannerWaveView(context: Context) : View(context) {
             canvas.restore()
         }
 
-        if (ambientActive || waveStarts.isNotEmpty()) {
+        if (ambientActive || jumpStarts.isNotEmpty()) {
             postInvalidateOnAnimation()
         }
     }
@@ -132,10 +136,11 @@ class BannerWaveView(context: Context) : View(context) {
         // Vertical guides from scratchpad/banner2.psd (x/32 px), plus edges.
         private val GUIDE_BOUNDS = intArrayOf(0, 70, 134, 202, 273, 343, 418, 488, 556, 630)
         private const val CHAR_COUNT = 9
-        private const val PULSE_MS = 250f
-        private const val STAGGER_MS = 27f
-        private const val WAVE_TOTAL_MS = 480L
-        private const val MAX_CONCURRENT_WAVES = 4
+        private const val JUMP_MS = 190f
+        private const val JUMP_STAGGER_MS = 8f
+        private const val JUMP_TOTAL_MS = 280L
+        private const val JUMP_DEBOUNCE_MS = 70L
+        private const val MAX_CONCURRENT_JUMPS = 3
         private const val AMBIENT_PERIOD_S = 1.9f
         private const val AMBIENT_PHASE = 0.55f
     }

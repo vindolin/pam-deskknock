@@ -55,6 +55,7 @@ class MainActivity : Activity() {
     private lateinit var pixelFont: Typeface
     private lateinit var pixelFontBold: Typeface
     private lateinit var bannerView: BannerWaveView
+    private var vibrationMonitor: BannerVibrationMonitor? = null
     private var keyInfo: DeskKnockCrypto.PublicKeyInfo? = null
 
     private val handler = Handler(Looper.getMainLooper())
@@ -88,6 +89,9 @@ class MainActivity : Activity() {
         bannerView = BannerWaveView(this).apply {
             contentDescription = "DeskKnock"
             setPadding(baseLeft, baseTop, baseRight, dp(8))
+        }
+        vibrationMonitor = BannerVibrationMonitor(this) {
+            if (::bannerView.isInitialized) bannerView.jump()
         }
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -503,15 +507,17 @@ class MainActivity : Activity() {
         handler.removeCallbacks(pulseTask)
         handler.post(pulseTask)
         if (::bannerView.isInitialized) bannerView.setAmbientActive(true)
+        vibrationMonitor?.start()
     }
 
     override fun onPause() {
         super.onPause()
         handler.removeCallbacks(refreshTask)
         handler.removeCallbacks(pulseTask)
+        vibrationMonitor?.stop()
         if (::bannerView.isInitialized) {
             bannerView.setAmbientActive(false)
-            bannerView.clearWaves()
+            bannerView.clearJumps()
         }
     }
 
@@ -642,7 +648,7 @@ class MainActivity : Activity() {
 
     private fun animateBannerKnock() {
         if (!::bannerView.isInitialized) return
-        bannerView.knock()
+        bannerView.jump()
     }
 
     private fun updatePairButtonText() {
