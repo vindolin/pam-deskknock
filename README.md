@@ -296,7 +296,7 @@ rejected, and invalid values fail closed (the module falls back to password).
 | `key_code`          | `KEY_RIGHTCTRL` (97) | Numeric Linux key code or common `KEY_*` name (`KEY_LEFTCTRL`, `KEY_RIGHTALT`, `KEY_F12`, …). |
 | `prompt`            | `🧐 Knock, Knock Who's There?` | Text shown in the PAM prompt during capture (non-empty, no `#` or control characters).              |
 | `allowed_users`     | (any)                | Comma/space-separated PAM usernames allowed to use DeskKnock (optional scope policy).          |
-| `allowed_services`  | (any)                | Comma/space-separated PAM service names allowed to use DeskKnock (e.g. `sudo,gdm-password`).   |
+| `allowed_services`  | `sudo`               | Comma/space-separated PAM service names allowed to use DeskKnock; `*` means any service.       |
 | `require_local_console` | `false`          | Reject PAM requests with a non-empty `PAM_RHOST` (e.g. SSH); local requests pass.             |
 | `debug`             | `false`              | Verbose logging (includes actual PAM user/service/RHOST for policy setup).                     |
 
@@ -439,9 +439,9 @@ also useful for a firewall/packet-path check before relying on the phone.
   unlocked to unlock the desktop.
 - **PAM account/service scope:** by default the module authenticates physical
   co-presence only and applies to whichever account/service uses the stack.
-  Optional config options restrict it: `allowed_users`, `allowed_services`, and
-  `require_local_console` (rejects any request with a non-empty `PAM_RHOST`,
-  e.g. SSH). A scope mismatch returns `PAM_IGNORE` so the password stack still
+  Optional config options restrict it: `allowed_users`, `allowed_services`
+  (default `sudo`; use `*` to allow any service), and `require_local_console`
+  (rejects any request with a non-empty `PAM_RHOST`, e.g. SSH). A scope mismatch returns `PAM_IGNORE` so the password stack still
   runs; enable `debug = true` to log the actual user/service/RHOST while
   configuring the lists. A successful proof still authenticates whichever
   allowed account is being asked about, so use one phone/key per user or only

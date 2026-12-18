@@ -51,6 +51,8 @@ void dk_config_init(dk_config_t *cfg)
     cfg->key_code = DK_DEFAULT_KEY_CODE;
     snprintf(cfg->prompt, sizeof(cfg->prompt), "%s",
              "\xf0\x9f\xa7\x90 Knock, Knock Who's There?");
+    snprintf(cfg->allowed_services, sizeof(cfg->allowed_services), "%s",
+             "sudo");
     cfg->debug = 0;
 }
 
@@ -386,6 +388,8 @@ int dk_config_name_allowed(const char *list, const char *name)
         while (*p && *p != ',' && !isspace((unsigned char)*p))
             p++;
         size_t len = (size_t)(p - start);
+        if (len == 1 && start[0] == '*')
+            return 1;
         if (strlen(name) == len && memcmp(name, start, len) == 0)
             return 1;
     }

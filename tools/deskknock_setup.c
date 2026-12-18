@@ -1265,6 +1265,11 @@ static int key_file_trusted(const char *path, char *err, size_t errlen)
     return 0;
 }
 
+static const char *scope_display(const char *v)
+{
+    return (v && *v && strcmp(v, "*") != 0) ? v : "(any)";
+}
+
 static int validate_pubkey(const dk_config_t *cfg, char *err, size_t errlen)
 {
     if (cfg->public_key_file[0]) {
@@ -1352,8 +1357,8 @@ static int write_config_text(const dk_config_t *cfg, sbuf_t *out)
     sb_appendf(out, "debug = %s\n", cfg->debug ? "true" : "false");
     if (cfg->allowed_users[0])
         sb_appendf(out, "allowed_users = %s\n", cfg->allowed_users);
-    if (cfg->allowed_services[0])
-        sb_appendf(out, "allowed_services = %s\n", cfg->allowed_services);
+    sb_appendf(out, "allowed_services = %s\n",
+               cfg->allowed_services[0] ? cfg->allowed_services : "*");
     if (cfg->require_local_console)
         sb_appendf(out, "require_local_console = true\n");
     return 0;
@@ -2768,7 +2773,7 @@ static void edit_scope_list(dk_config_t *cfg, int services)
 
     unsigned char checked[MAX_SCOPE_OPTIONS + 2];
     memset(checked, 0, sizeof(checked));
-    if (!cur[0]) {
+    if (!cur[0] || strcmp(cur, "*") == 0) {
         checked[0] = 1;
     } else {
         for (int i = 0; i < nextra; i++) {
@@ -2788,9 +2793,11 @@ static void edit_scope_list(dk_config_t *cfg, int services)
             return;
         if (checked[0]) {
             if (services)
-                cfg->allowed_services[0] = '\0';
+                snprintf(cfg->allowed_services,
+                         sizeof(cfg->allowed_services), "%s", "*");
             else
-                cfg->allowed_users[0] = '\0';
+                snprintf(cfg->allowed_users,
+                         sizeof(cfg->allowed_users), "%s", "*");
             return;
         }
         char out[256] = { 0 };
@@ -2887,12 +2894,11 @@ static void tui_edit_options(dk_config_t *cfg)
                 break;
             case 11:
                 snprintf(items[i], sizeof(items[i]), "allowed_users = %s",
-                         cfg->allowed_users[0] ? cfg->allowed_users : "(any)");
+                         scope_display(cfg->allowed_users));
                 break;
             case 12:
                 snprintf(items[i], sizeof(items[i]), "allowed_services = %s",
-                         cfg->allowed_services[0] ? cfg->allowed_services
-                                                  : "(any)");
+                         scope_display(cfg->allowed_services));
                 break;
             case 13:
                 snprintf(items[i], sizeof(items[i]),
@@ -3382,8 +3388,8 @@ static int do_status(const char *conf_path, const char *pam_opt,
             sb_appendf(&out, "  prompt: %s\n", cfg.prompt);
             sb_appendf(&out,
                        "  scope:  users=%s services=%s local_only=%s\n",
-                       cfg.allowed_users[0] ? cfg.allowed_users : "(any)",
-                       cfg.allowed_services[0] ? cfg.allowed_services : "(any)",
+                       scope_display(cfg.allowed_users),
+                       scope_display(cfg.allowed_services),
                        cfg.require_local_console ? "true" : "false");
         } else {
             sb_appendf(&out, "  (cannot read/validate config; try sudo)\n");
@@ -4146,8 +4152,8 @@ int main(int argc, char **argv)
                (unsigned)cfg.max_taps, (unsigned)cfg.key_code);
     sb_appendf(&summary,
                "Scope:   users=%s services=%s local_console_only=%s\n",
-               cfg.allowed_users[0] ? cfg.allowed_users : "(any)",
-               cfg.allowed_services[0] ? cfg.allowed_services : "(any)",
+               scope_display(cfg.allowed_users),
+               scope_display(cfg.allowed_services),
                cfg.require_local_console ? "true" : "false");
     if (g_ui.active) {
         ui_show_info("Summary", summary.data ? summary.data : "",

@@ -43,10 +43,12 @@ max_extra_taps = 2
 # Linux evdev key to tap: numeric key code or a common KEY_* name.
 key_code = KEY_RIGHTCTRL
 
-# Optional PAM scope policy (empty lists = allow any user/service).
+# Optional PAM scope policy (default: only sudo may use DeskKnock).
+# Use "*" for any service/user; empty or "*" means unrestricted.
 # A mismatch returns PAM_IGNORE so the password stack still runs.
 # allowed_users = alice,bob
-# allowed_services = sudo,gdm-password,login
+allowed_services = sudo
+# e.g. allow GDM/login/sudo/polkit: gdm-password,login,sudo,polkit-1
 # require_local_console = true
 
 # Verbose logging to syslog (or stderr for the tools).

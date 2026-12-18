@@ -207,7 +207,14 @@ static void test_scope_policy(void)
     dk_config_t c;
     dk_config_init(&c);
     char oerr[128] = { 0 };
+    CHECK_STR_EQ(c.allowed_services, "sudo");
     CHECK(dk_config_scope_allows(&c, "alice", "sudo", NULL) == 1);
+    CHECK(dk_config_scope_allows(&c, "alice", "sshd", NULL) == 0);
+    CHECK(dk_config_set_option(&c, "allowed_services", "*", oerr,
+                               sizeof(oerr)) == 0);
+    CHECK(dk_config_scope_allows(&c, "alice", "sshd", NULL) == 1);
+    CHECK(dk_config_set_option(&c, "allowed_services", "sudo", oerr,
+                               sizeof(oerr)) == 0);
     CHECK(dk_config_set_option(&c, "allowed_users", "alice, bob", oerr,
                                sizeof(oerr)) == 0);
     CHECK(dk_config_name_allowed(c.allowed_users, "alice") == 1);
