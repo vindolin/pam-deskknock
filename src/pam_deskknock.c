@@ -263,7 +263,7 @@ PAM_DESKKNOCK_EXPORT int pam_sm_authenticate(pam_handle_t *pamh, int flags,
         .utf8 = locale_is_utf8(),
         .frames = 0,
         .last_ms = 0,
-        .prompt = "Knock, Knock Who's There?",
+        .prompt = "🧐 Knock, Knock Who's There?",
     };
 
     dk_session_result_t res;
