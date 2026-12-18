@@ -19,6 +19,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <locale.h>
 #include <net/if.h>
 #include <netinet/in.h>
 #include <poll.h>
@@ -3778,6 +3779,7 @@ static int do_pair(const char *conf_path, const char *backup_root,
 
 int main(int argc, char **argv)
 {
+    setlocale(LC_ALL, "");
     int mode_status = 0, mode_test = 0, mode_try = 0, mode_pair = 0;
     int mode_restore = 0, mode_discover = 0;
     int yes = 0, dry_run = 0, skip_test = 0, force = 0, debug = 0;
