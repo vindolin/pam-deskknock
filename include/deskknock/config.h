@@ -21,6 +21,7 @@ typedef struct {
     uint32_t retries;
     uint32_t max_extra_taps;
     uint32_t key_code;
+    char prompt[128];
     int debug;
     char allowed_users[256];
     char allowed_services[256];

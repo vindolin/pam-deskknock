@@ -294,6 +294,7 @@ rejected, and invalid values fail closed (the module falls back to password).
 | `retries`           | `2`                  | Max retransmissions (0..5).                                                                    |
 | `max_extra_taps`    | `2`                  | Max extra phone-side ring events tolerated by interval subsequence matching (0..4).            |
 | `key_code`          | `KEY_RIGHTCTRL` (97) | Numeric Linux key code or common `KEY_*` name (`KEY_LEFTCTRL`, `KEY_RIGHTALT`, `KEY_F12`, …). |
+| `prompt`            | `🧐 Knock, Knock Who's There?` | Text shown in the PAM prompt during capture (non-empty, no `#` or control characters).              |
 | `allowed_users`     | (any)                | Comma/space-separated PAM usernames allowed to use DeskKnock (optional scope policy).          |
 | `allowed_services`  | (any)                | Comma/space-separated PAM service names allowed to use DeskKnock (e.g. `sudo,gdm-password`).   |
 | `require_local_console` | `false`          | Reject PAM requests with a non-empty `PAM_RHOST` (e.g. SSH); local requests pass.             |

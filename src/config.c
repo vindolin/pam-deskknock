@@ -49,6 +49,8 @@ void dk_config_init(dk_config_t *cfg)
     cfg->retries = DK_DEFAULT_RETRIES;
     cfg->max_extra_taps = DK_DEFAULT_MAX_EXTRA_TAPS;
     cfg->key_code = DK_DEFAULT_KEY_CODE;
+    snprintf(cfg->prompt, sizeof(cfg->prompt), "%s",
+             "\xf0\x9f\xa7\x90 Knock, Knock Who's There?");
     cfg->debug = 0;
 }
 
@@ -205,6 +207,24 @@ int dk_config_set_option(dk_config_t *cfg, const char *key, const char *value,
             return -1;
         }
         cfg->key_code = u;
+    } else if (strcmp(key, "prompt") == 0) {
+        if (!*value) {
+            set_err(err, errlen, "prompt must not be empty");
+            return -1;
+        }
+        if (strlen(value) >= sizeof(cfg->prompt)) {
+            set_err(err, errlen, "prompt is too long");
+            return -1;
+        }
+        for (const char *p = value; *p; p++) {
+            if ((unsigned char)*p < 0x20 || (unsigned char)*p == 0x7f ||
+                *p == '#') {
+                set_err(err, errlen,
+                        "prompt must not contain control characters or '#'");
+                return -1;
+            }
+        }
+        snprintf(cfg->prompt, sizeof(cfg->prompt), "%s", value);
     } else if (strcmp(key, "debug") == 0) {
         int b = 0;
         if (parse_bool(value, &b) != 0) {

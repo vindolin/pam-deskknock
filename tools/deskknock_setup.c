@@ -1347,6 +1347,7 @@ static int write_config_text(const dk_config_t *cfg, sbuf_t *out)
     sb_appendf(out, "retransmit_ms = %u\n", (unsigned)cfg->retransmit_ms);
     sb_appendf(out, "retries = %u\n", (unsigned)cfg->retries);
     sb_appendf(out, "key_code = %u\n", (unsigned)cfg->key_code);
+    sb_appendf(out, "prompt = %s\n", cfg->prompt);
     sb_appendf(out, "debug = %s\n", cfg->debug ? "true" : "false");
     if (cfg->allowed_users[0])
         sb_appendf(out, "allowed_users = %s\n", cfg->allowed_users);
@@ -2806,12 +2807,12 @@ static void tui_edit_options(dk_config_t *cfg)
     const char *keys[] = {
         "phone_port", "window_ms", "tolerance_ms", "min_taps", "max_taps",
         "max_extra_taps", "response_grace_ms", "retransmit_ms", "retries",
-        "key_code", "allowed_users", "allowed_services",
+        "key_code", "prompt", "allowed_users", "allowed_services",
         "require_local_console", "debug",
     };
     const size_t nkeys = sizeof(keys) / sizeof(keys[0]);
-    const size_t idx_local = 12;
-    const size_t idx_debug = 13;
+    const size_t idx_local = 13;
+    const size_t idx_debug = 14;
     int sel = 0;
     char items[16][320];
     for (;;) {
@@ -2858,15 +2859,19 @@ static void tui_edit_options(dk_config_t *cfg)
                          (unsigned)cfg->key_code);
                 break;
             case 10:
+                snprintf(items[i], sizeof(items[i]), "prompt = %.100s",
+                         cfg->prompt);
+                break;
+            case 11:
                 snprintf(items[i], sizeof(items[i]), "allowed_users = %s",
                          cfg->allowed_users[0] ? cfg->allowed_users : "(any)");
                 break;
-            case 11:
+            case 12:
                 snprintf(items[i], sizeof(items[i]), "allowed_services = %s",
                          cfg->allowed_services[0] ? cfg->allowed_services
                                                   : "(any)");
                 break;
-            case 12:
+            case 13:
                 snprintf(items[i], sizeof(items[i]),
                          "require_local_console = %s",
                          cfg->require_local_console ? "true" : "false");
@@ -2904,11 +2909,11 @@ static void tui_edit_options(dk_config_t *cfg)
                 cfg->require_local_console = d;
             continue;
         }
-        if ((size_t)choice == 10) {
+        if ((size_t)choice == 11) {
             edit_scope_list(cfg, 0);
             continue;
         }
-        if ((size_t)choice == 11) {
+        if ((size_t)choice == 12) {
             edit_scope_list(cfg, 1);
             continue;
         }
@@ -2924,14 +2929,17 @@ static void tui_edit_options(dk_config_t *cfg)
         case 7: snprintf(cur, sizeof(cur), "%u", (unsigned)cfg->retransmit_ms); break;
         case 8: snprintf(cur, sizeof(cur), "%u", (unsigned)cfg->retries); break;
         case 9: snprintf(cur, sizeof(cur), "%u", (unsigned)cfg->key_code); break;
-        case 10: snprintf(cur, sizeof(cur), "%s", cfg->allowed_users); break;
-        case 11: snprintf(cur, sizeof(cur), "%s", cfg->allowed_services); break;
+        case 10: snprintf(cur, sizeof(cur), "%s", cfg->prompt); break;
+        case 11: snprintf(cur, sizeof(cur), "%s", cfg->allowed_users); break;
+        case 12: snprintf(cur, sizeof(cur), "%s", cfg->allowed_services); break;
         default: break;
         }
         const char *help = NULL;
         if (choice == 10)
-            help = "Comma-separated PAM usernames allowed to use DeskKnock.\nLeave empty to allow any user.";
+            help = "Text shown in the PAM prompt during capture.";
         else if (choice == 11)
+            help = "Comma-separated PAM usernames allowed to use DeskKnock.\nLeave empty to allow any user.";
+        else if (choice == 12)
             help = "Comma-separated PAM service names allowed to use DeskKnock.\nExamples: sudo,gdm-password,login,polkit-1\nLeave empty to allow any service.";
         char val[256];
         if (ui_input("Edit option", keys[choice], cur, help, val, sizeof(val)) != 0)
@@ -3273,6 +3281,7 @@ static void usage(FILE *f)
             "  --max-taps N             Maximum taps\n"
             "  --max-extra-taps N       Extra phone events allowed\n"
             "  --key-code CODE          Linux key code or KEY_* name (overrides)\n"
+            "  --prompt TEXT            Prompt text shown while capturing\n"
             "  --allowed-users LIST     Restrict PAM users (comma-separated)\n"
             "  --allowed-services LIST  Restrict PAM services (comma-separated)\n"
             "  --require-local-console  Reject PAM requests with PAM_RHOST set\n"
@@ -3347,6 +3356,7 @@ static int do_status(const char *conf_path, const char *pam_opt,
                        (unsigned)cfg.window_ms, (unsigned)cfg.tolerance_ms,
                        (unsigned)cfg.max_extra_taps, (unsigned)cfg.min_taps,
                        (unsigned)cfg.max_taps);
+            sb_appendf(&out, "  prompt: %s\n", cfg.prompt);
             sb_appendf(&out,
                        "  scope:  users=%s services=%s local_only=%s\n",
                        cfg.allowed_users[0] ? cfg.allowed_users : "(any)",
@@ -3858,6 +3868,7 @@ int main(int argc, char **argv)
                     strcmp(a, "--max-taps") == 0 ||
                     strcmp(a, "--max-extra-taps") == 0 ||
                     strcmp(a, "--key-code") == 0 ||
+                    strcmp(a, "--prompt") == 0 ||
                     strcmp(a, "--allowed-users") == 0 ||
                     strcmp(a, "--allowed-services") == 0)) {
             if (nov >= sizeof(ov) / sizeof(ov[0])) {
@@ -4040,6 +4051,7 @@ int main(int argc, char **argv)
                 { "retransmit_ms", "retransmit_ms", "" },
                 { "retries", "retries", "" },
                 { "key_code", "key_code", "" },
+                { "prompt", "prompt", "" },
                 { "allowed_users", "allowed_users", "" },
                 { "allowed_services", "allowed_services", "" },
             };
@@ -4056,7 +4068,8 @@ int main(int argc, char **argv)
                 case 7: snprintf(cur, sizeof(cur), "%u", (unsigned)cfg.retransmit_ms); break;
                 case 8: snprintf(cur, sizeof(cur), "%u", (unsigned)cfg.retries); break;
                 case 9: snprintf(cur, sizeof(cur), "%u", (unsigned)cfg.key_code); break;
-                case 10: snprintf(cur, sizeof(cur), "%s", cfg.allowed_users); break;
+                case 10: snprintf(cur, sizeof(cur), "%s", cfg.prompt); break;
+                case 11: snprintf(cur, sizeof(cur), "%s", cfg.allowed_users); break;
                 default: snprintf(cur, sizeof(cur), "%s", cfg.allowed_services); break;
                 }
                 for (;;) {
@@ -4097,6 +4110,7 @@ int main(int argc, char **argv)
     sb_appendf(&summary, "Key:     %s\n",
                cfg.public_key_b64[0] ? "inline public_key_b64"
                                      : cfg.public_key_file);
+    sb_appendf(&summary, "Prompt:  %s\n", cfg.prompt);
     char key_fp[64] = { 0 };
     if (config_key_fingerprint(&cfg, key_fp, sizeof(key_fp)) == 0)
         sb_appendf(&summary, "Key fingerprint (compare with the phone app):\n  %s\n",

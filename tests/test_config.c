@@ -183,6 +183,25 @@ static void test_untrusted_config_file(void)
     unlink(realpath_buf);
 }
 
+static void test_prompt_option(void)
+{
+    dk_config_t c;
+    dk_config_init(&c);
+    CHECK(strstr(c.prompt, "Knock") != NULL);
+    char oerr[128] = { 0 };
+    CHECK(dk_config_set_option(&c, "prompt", "Hello there", oerr,
+                               sizeof(oerr)) == 0);
+    CHECK_STR_EQ(c.prompt, "Hello there");
+    CHECK(dk_config_set_option(&c, "prompt", "", oerr, sizeof(oerr)) != 0);
+    CHECK(dk_config_set_option(&c, "prompt", "bad#prompt", oerr,
+                               sizeof(oerr)) != 0);
+    CHECK(dk_config_set_option(&c, "prompt", "a\nb", oerr, sizeof(oerr)) != 0);
+    char longv[200];
+    memset(longv, 'a', sizeof(longv) - 1);
+    longv[sizeof(longv) - 1] = '\0';
+    CHECK(dk_config_set_option(&c, "prompt", longv, oerr, sizeof(oerr)) != 0);
+}
+
 static void test_scope_policy(void)
 {
     dk_config_t c;
@@ -222,5 +241,6 @@ int main(void)
     test_invalid_file();
     test_untrusted_config_file();
     test_scope_policy();
+    test_prompt_option();
     return TEST_SUMMARY();
 }
