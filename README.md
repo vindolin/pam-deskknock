@@ -315,7 +315,9 @@ line-based fallback for pipes or `--no-tui`) provides:
 - Preflight screen with colored `[OK]/[WARN]` checks.
 - Boxed input dialogs for phone IP and public key with cursor editing, horizontal
   scrolling, help text, and character count.
-- Advanced options menu with highlighted selection bars and scrollbar.
+- Advanced options menu with highlighted selection bars and scrollbar,
+  including PAM scope policy (`allowed_users`, `allowed_services`,
+  `require_local_console`).
 - Live tap-test dashboard with a CAPTURING/WAITING/DONE badge, pulsing tap
   prompt, animated progress bar, countdown, spinner while awaiting the phone,
   attempt number, and result deltas. Step 5 loops after every attempt: on PASS
@@ -337,7 +339,7 @@ deskknock-setup status                          # module/config/PAM/backup state
 deskknock-setup pair                            # QR pairing with the phone (recommended)
 deskknock-setup discover                        # list phones advertised via mDNS
 deskknock-setup test --conf /etc/pam_deskknock.conf
-deskknock-setup try --phone-ip 192.168.1.50 --public-key-b64 '...'  # live tap test, no writes
+deskknock-setup try --phone-ip 192.168.1.50 --public-key-b64 '...'  # repeat live tap tests until Esc
 sudo deskknock-setup restore                    # restore latest PAM + config backup
 deskknock-setup --dry-run --skip-test --force \
     --phone-ip 192.168.1.50 --public-key-b64 '...' \
@@ -354,9 +356,11 @@ shows a one-time QR for the app's **Pair with Linux** scanner and verifies the
 phone's signed pairing response (use `--yes` to write the resulting config
 without prompting). The `--try` mode runs one live tap test using the
 existing config (if readable) plus any CLI overrides, without reading PAM or
-writing config/PAM/backups, so a key/phone pairing can be tried first. The
-`--discover` mode prints discovered phones (name, IP:port, model, whether a
-public key is available) and exits.
+writing config/PAM/backups, so a key/phone pairing can be tried first; it keeps
+repeating attempts until you press `Esc` during a capture (TUI shows each
+result briefly before the next attempt); it stops automatically if the phone
+reports `rate_limited` (after 6 captures/minute from one host). The `discover` mode prints discovered
+phones (name, IP:port, model, whether a public key is available) and exits.
 
 The PAM planner inserts the DeskKnock line before `pam_unix.so`, computes the
 `success=N` skip count from the existing `pam_unix` control (including

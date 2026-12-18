@@ -224,7 +224,9 @@ class ChallengeServer(
                 return
             }
             if (!reserveCapture(address)) {
-                Log.w(TAG, "rate-limited challenge from ${address.hostAddress}; ignoring")
+                Log.w(TAG, "rate-limited challenge from ${address.hostAddress}")
+                sendError(sock, challenge.nonce, "rate_limited", address, port)
+                onStatus("Rate limited - wait a moment")
                 return
             }
             capturingNonceKey = key

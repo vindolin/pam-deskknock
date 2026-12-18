@@ -492,7 +492,11 @@ class MainActivity : Activity() {
         } else {
             hosts.joinToString(", ")
         }
-        infoView.text = "Phone: $phoneText\nPaired Linux: $hostsText\n(tap here to manage paired hosts)"
+        val activity = DeskKnockService.lastStatus
+        var infoText = "Phone: $phoneText\nPaired Linux: $hostsText\n(tap here to manage paired hosts)"
+        if (running && activity.startsWith("Rate limited"))
+            infoText += "\n$activity"
+        infoView.text = infoText
         val status = when {
             ips.isEmpty() -> "No Wi-Fi"
             running -> "Listening"

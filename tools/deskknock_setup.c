@@ -1366,6 +1366,12 @@ static void print_delta_line(const char *label, const uint32_t *d, size_t n)
     printf("]");
 }
 
+static int result_rate_limited(const dk_session_result_t *res)
+{
+    return res->status == DK_FAIL_REMOTE &&
+           strstr(res->detail, "rate_limited") != NULL;
+}
+
 static int run_live_test(const dk_config_t *cfg)
 {
     printf("\nLive tap test: sending challenge to %s:%u (window %u ms)...\n",
@@ -1402,6 +1408,10 @@ static int run_live_test(const dk_config_t *cfg)
     if (res.status != DK_OK && res.worst_diff_ms)
         printf("Worst interval difference: %u ms (tolerance %u ms)\n",
                res.worst_diff_ms, (unsigned)cfg->tolerance_ms);
+    if (res.status == DK_FAIL_ABORTED)
+        return 2;
+    if (result_rate_limited(&res))
+        return 3;
     return res.status == DK_OK ? 0 : 1;
 }
 
@@ -2310,7 +2320,7 @@ static void tui_center(int row, const char *text, attr_t at)
         attroff(at);
 }
 
-static int tui_live_test(const dk_config_t *cfg)
+static int tui_live_test(const dk_config_t *cfg, int repeat_mode)
 {
     if (tui_ensure_size() != 0)
         return -1;
@@ -2488,18 +2498,48 @@ static int tui_live_test(const dk_config_t *cfg)
                  "Worst interval difference: %u ms (tolerance %u ms)\n",
                  job.res.worst_diff_ms, (unsigned)cfg->tolerance_ms);
     }
+    if (job.res.status == DK_FAIL_ABORTED)
+        return 2;
+    if (result_rate_limited(&job.res))
+        return 3;
     if (job.rc != 0 && job.res.status == DK_OK) {
         tui_info("Live test result", "- Internal session error.\n", "Enter: OK", 0);
         return -1;
+    }
+    if (repeat_mode) {
+        erase();
+        tui_header("Live test result");
+        tui_draw_panel();
+        char **lines = NULL;
+        size_t nlines = 0;
+        if (wrap_text_lines(body, COLS - 4, &lines, &nlines) == 0) {
+            int rows = LINES - 6;
+            if (rows < 1)
+                rows = 1;
+            for (size_t i = 0; i < nlines && (int)i < rows; i++) {
+                attr_t at = tui_line_attr(lines[i]);
+                if (at)
+                    attron(at);
+                mvprintw(3 + (int)i, 2, "%s", lines[i]);
+                if (at)
+                    attroff(at);
+                free(lines[i]);
+            }
+            free(lines);
+        }
+        tui_footer("Next attempt starting...  (press Esc during capture to stop)");
+        refresh();
+        napms(1200);
+        return job.res.status == DK_OK ? 0 : 1;
     }
     tui_info("Live test result", body, "Enter: choose next", 0);
     return job.res.status == DK_OK ? 0 : 1;
 }
 
-static int ui_run_live_test(const dk_config_t *cfg)
+static int ui_run_live_test(const dk_config_t *cfg, int repeat_mode)
 {
     if (g_ui.active)
-        return tui_live_test(cfg);
+        return tui_live_test(cfg, repeat_mode);
     return run_live_test(cfg);
 }
 
@@ -2509,46 +2549,76 @@ static void tui_edit_options(dk_config_t *cfg)
     const char *keys[] = {
         "phone_port", "window_ms", "tolerance_ms", "min_taps", "max_taps",
         "max_extra_taps", "response_grace_ms", "retransmit_ms", "retries",
-        "key_code", "debug",
+        "key_code", "allowed_users", "allowed_services",
+        "require_local_console", "debug",
     };
     const size_t nkeys = sizeof(keys) / sizeof(keys[0]);
+    const size_t idx_local = 12;
+    const size_t idx_debug = 13;
     int sel = 0;
-    char items[16][160];
+    char items[16][320];
     for (;;) {
         for (size_t i = 0; i < nkeys; i++) {
-            if (i == 0)
+            switch (i) {
+            case 0:
                 snprintf(items[i], sizeof(items[i]), "phone_port = %u",
                          (unsigned)cfg->phone_port);
-            else if (i == 1)
+                break;
+            case 1:
                 snprintf(items[i], sizeof(items[i]), "window_ms = %u",
                          (unsigned)cfg->window_ms);
-            else if (i == 2)
+                break;
+            case 2:
                 snprintf(items[i], sizeof(items[i]), "tolerance_ms = %u",
                          (unsigned)cfg->tolerance_ms);
-            else if (i == 3)
+                break;
+            case 3:
                 snprintf(items[i], sizeof(items[i]), "min_taps = %u",
                          (unsigned)cfg->min_taps);
-            else if (i == 4)
+                break;
+            case 4:
                 snprintf(items[i], sizeof(items[i]), "max_taps = %u",
                          (unsigned)cfg->max_taps);
-            else if (i == 5)
+                break;
+            case 5:
                 snprintf(items[i], sizeof(items[i]), "max_extra_taps = %u",
                          (unsigned)cfg->max_extra_taps);
-            else if (i == 6)
+                break;
+            case 6:
                 snprintf(items[i], sizeof(items[i]), "response_grace_ms = %u",
                          (unsigned)cfg->response_grace_ms);
-            else if (i == 7)
+                break;
+            case 7:
                 snprintf(items[i], sizeof(items[i]), "retransmit_ms = %u",
                          (unsigned)cfg->retransmit_ms);
-            else if (i == 8)
+                break;
+            case 8:
                 snprintf(items[i], sizeof(items[i]), "retries = %u",
                          (unsigned)cfg->retries);
-            else if (i == 9)
+                break;
+            case 9:
                 snprintf(items[i], sizeof(items[i]), "key_code = %u",
                          (unsigned)cfg->key_code);
-            else
+                break;
+            case 10:
+                snprintf(items[i], sizeof(items[i]), "allowed_users = %s",
+                         cfg->allowed_users[0] ? cfg->allowed_users : "(any)");
+                break;
+            case 11:
+                snprintf(items[i], sizeof(items[i]), "allowed_services = %s",
+                         cfg->allowed_services[0] ? cfg->allowed_services
+                                                  : "(any)");
+                break;
+            case 12:
+                snprintf(items[i], sizeof(items[i]),
+                         "require_local_console = %s",
+                         cfg->require_local_console ? "true" : "false");
+                break;
+            default:
                 snprintf(items[i], sizeof(items[i]), "debug = %s",
                          cfg->debug ? "true" : "false");
+                break;
+            }
         }
         snprintf(items[nkeys], sizeof(items[nkeys]), "Done — save options");
         const char *ptrs[16];
@@ -2562,13 +2632,22 @@ static void tui_edit_options(dk_config_t *cfg)
         sel = choice;
         if ((size_t)choice == nkeys)
             return;
-        if ((size_t)choice == nkeys - 1) {
+        if ((size_t)choice == idx_debug) {
             int d = ui_yesno("Debug logging", "Enable debug logging?", cfg->debug);
             if (d >= 0)
                 cfg->debug = d;
             continue;
         }
-        char cur[64] = "";
+        if ((size_t)choice == idx_local) {
+            int d = ui_yesno(
+                "Local console only",
+                "Reject PAM requests with PAM_RHOST set (remote/SSH)?",
+                cfg->require_local_console);
+            if (d >= 0)
+                cfg->require_local_console = d;
+            continue;
+        }
+        char cur[256] = "";
         switch (choice) {
         case 0: snprintf(cur, sizeof(cur), "%u", (unsigned)cfg->phone_port); break;
         case 1: snprintf(cur, sizeof(cur), "%u", (unsigned)cfg->window_ms); break;
@@ -2579,10 +2658,18 @@ static void tui_edit_options(dk_config_t *cfg)
         case 6: snprintf(cur, sizeof(cur), "%u", (unsigned)cfg->response_grace_ms); break;
         case 7: snprintf(cur, sizeof(cur), "%u", (unsigned)cfg->retransmit_ms); break;
         case 8: snprintf(cur, sizeof(cur), "%u", (unsigned)cfg->retries); break;
-        default: snprintf(cur, sizeof(cur), "%u", (unsigned)cfg->key_code); break;
+        case 9: snprintf(cur, sizeof(cur), "%u", (unsigned)cfg->key_code); break;
+        case 10: snprintf(cur, sizeof(cur), "%s", cfg->allowed_users); break;
+        case 11: snprintf(cur, sizeof(cur), "%s", cfg->allowed_services); break;
+        default: break;
         }
-        char val[128];
-        if (ui_input("Edit option", keys[choice], cur, NULL, val, sizeof(val)) != 0)
+        const char *help = NULL;
+        if (choice == 10)
+            help = "Comma-separated PAM usernames allowed to use DeskKnock.\nLeave empty to allow any user.";
+        else if (choice == 11)
+            help = "Comma-separated PAM service names allowed to use DeskKnock.\nExamples: sudo,gdm-password,login,polkit-1\nLeave empty to allow any service.";
+        char val[256];
+        if (ui_input("Edit option", keys[choice], cur, help, val, sizeof(val)) != 0)
             continue;
         char oerr[128] = { 0 };
         if (dk_config_set_option(cfg, keys[choice], val, oerr, sizeof(oerr)) != 0)
@@ -2900,7 +2987,7 @@ static void usage(FILE *f)
             "  sudo deskknock-setup [options]           interactive setup wizard\n"
             "  deskknock-setup status [options]         show installed state\n"
             "  deskknock-setup test [--conf FILE]       run one live tap test\n"
-            "  deskknock-setup try [options]            test a key/phone with a live tap test (no writes)\n"
+            "  deskknock-setup try [options]            repeat live tap tests until Esc (no writes)\n"
             "  deskknock-setup pair [options]           pair with the phone by scanning a QR code\n"
             "  deskknock-setup discover                 list phones advertised via mDNS\n"
             "  sudo deskknock-setup restore             restore latest PAM/config backup\n"
@@ -2995,6 +3082,11 @@ static int do_status(const char *conf_path, const char *pam_opt,
                        (unsigned)cfg.window_ms, (unsigned)cfg.tolerance_ms,
                        (unsigned)cfg.max_extra_taps, (unsigned)cfg.min_taps,
                        (unsigned)cfg.max_taps);
+            sb_appendf(&out,
+                       "  scope:  users=%s services=%s local_only=%s\n",
+                       cfg.allowed_users[0] ? cfg.allowed_users : "(any)",
+                       cfg.allowed_services[0] ? cfg.allowed_services : "(any)",
+                       cfg.require_local_console ? "true" : "false");
         } else {
             sb_appendf(&out, "  (cannot read/validate config; try sudo)\n");
         }
@@ -3077,7 +3169,30 @@ static int do_try(const char *conf_path, const override_t *ov, size_t nov,
         fflush(stdout);
     }
     ui_set_step(5, "Live test");
-    return ui_run_live_test(&cfg) == 0 ? 0 : 1;
+    int attempt = 1;
+    for (;;) {
+        ui_set_test_attempt(attempt);
+        int rc = ui_run_live_test(&cfg, 1);
+        if (rc == 2) {
+            if (!g_ui.active) {
+                printf("Stopped by Escape.\n");
+                fflush(stdout);
+            }
+            return 0;
+        }
+        if (rc == 3) {
+            if (g_ui.active)
+                ui_error_msg("Phone rate limit reached; wait a minute and retry.");
+            else {
+                printf("Phone rate limit reached; wait a minute and retry.\n");
+                fflush(stdout);
+            }
+            return 1;
+        }
+        if (rc < 0)
+            return 1;
+        attempt++;
+    }
 }
 
 static int do_test(const char *conf_path)
@@ -3098,7 +3213,7 @@ static int do_test(const char *conf_path)
     }
     dk_log_set_debug(cfg.debug);
     ui_set_step(5, "Live test");
-    return ui_run_live_test(&cfg) == 0 ? 0 : 1;
+    return ui_run_live_test(&cfg, 0) == 0 ? 0 : 1;
 }
 
 static int print_pair_qr(const char *text)
@@ -3660,9 +3775,11 @@ int main(int argc, char **argv)
                 { "retransmit_ms", "retransmit_ms", "" },
                 { "retries", "retries", "" },
                 { "key_code", "key_code", "" },
+                { "allowed_users", "allowed_users", "" },
+                { "allowed_services", "allowed_services", "" },
             };
             for (size_t i = 0; i < sizeof(fields) / sizeof(fields[0]); i++) {
-                char cur[64];
+                char cur[256];
                 switch (i) {
                 case 0: snprintf(cur, sizeof(cur), "%u", (unsigned)cfg.phone_port); break;
                 case 1: snprintf(cur, sizeof(cur), "%u", (unsigned)cfg.window_ms); break;
@@ -3673,7 +3790,9 @@ int main(int argc, char **argv)
                 case 6: snprintf(cur, sizeof(cur), "%u", (unsigned)cfg.response_grace_ms); break;
                 case 7: snprintf(cur, sizeof(cur), "%u", (unsigned)cfg.retransmit_ms); break;
                 case 8: snprintf(cur, sizeof(cur), "%u", (unsigned)cfg.retries); break;
-                default: snprintf(cur, sizeof(cur), "%u", (unsigned)cfg.key_code); break;
+                case 9: snprintf(cur, sizeof(cur), "%u", (unsigned)cfg.key_code); break;
+                case 10: snprintf(cur, sizeof(cur), "%s", cfg.allowed_users); break;
+                default: snprintf(cur, sizeof(cur), "%s", cfg.allowed_services); break;
                 }
                 for (;;) {
                     if (prompt_line(fields[i].label, cur, buf, sizeof(buf)) != 0)
@@ -3684,6 +3803,10 @@ int main(int argc, char **argv)
                     printf("Invalid: %s\n", oerr);
                 }
             }
+            int lc = prompt_yesno("Require local console (reject remote PAM_RHOST)?",
+                                  cfg.require_local_console);
+            if (lc >= 0)
+                cfg.require_local_console = lc;
             int d = prompt_yesno("Enable debug logging?", cfg.debug);
             if (d >= 0)
                 cfg.debug = d;
@@ -3718,6 +3841,11 @@ int main(int argc, char **argv)
                (unsigned)cfg.window_ms, (unsigned)cfg.tolerance_ms,
                (unsigned)cfg.max_extra_taps, (unsigned)cfg.min_taps,
                (unsigned)cfg.max_taps, (unsigned)cfg.key_code);
+    sb_appendf(&summary,
+               "Scope:   users=%s services=%s local_console_only=%s\n",
+               cfg.allowed_users[0] ? cfg.allowed_users : "(any)",
+               cfg.allowed_services[0] ? cfg.allowed_services : "(any)",
+               cfg.require_local_console ? "true" : "false");
     if (g_ui.active) {
         ui_show_info("Summary", summary.data ? summary.data : "",
                      "Enter: continue", 0);
@@ -3730,7 +3858,7 @@ int main(int argc, char **argv)
     if (!skip_test) {
         if (yes) {
             ui_set_test_attempt(1);
-            if (ui_run_live_test(&cfg) != 0) {
+            if (ui_run_live_test(&cfg, 0) != 0) {
                 ui_error_msg("Live test failed.");
                 return 1;
             }
@@ -3741,7 +3869,7 @@ int main(int argc, char **argv)
             int attempt = 1;
             while (do_t) {
                 ui_set_test_attempt(attempt);
-                int rc = ui_run_live_test(&cfg);
+                int rc = ui_run_live_test(&cfg, 0);
                 attempt++;
                 if (rc == 0) {
                     const char *items[] = {

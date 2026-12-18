@@ -147,6 +147,7 @@ produce one:
 | `sensor_unavailable` | `TYPE_LINEAR_ACCELERATION` is not available. |
 | `busy` | Another nonce is currently being captured. |
 | `internal_error` | Capture or signing failed on the phone. |
+| `rate_limited` | The source exceeded the phone's capture rate limits (6/min per source, 12/min global); retry later. |
 
 Error packets are not signed and are therefore unauthenticated: Linux keeps
 waiting for a signed response until the deadline and maps every remote error
