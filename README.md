@@ -316,8 +316,8 @@ line-based fallback for pipes or `--no-tui`) provides:
 - Boxed input dialogs for phone IP and public key with cursor editing, horizontal
   scrolling, help text, and character count.
 - Advanced options menu with highlighted selection bars and scrollbar,
-  including PAM scope policy (`allowed_users`, `allowed_services`,
-  `require_local_console`).
+  including PAM scope policy (`allowed_users`, `allowed_services` via checkbox
+  lists of detected users/PAM services, and `require_local_console`).
 - Live tap-test dashboard with a CAPTURING/WAITING/DONE badge, pulsing tap
   prompt, animated progress bar, countdown, spinner while awaiting the phone,
   attempt number, and result deltas. Step 5 loops after every attempt: on PASS

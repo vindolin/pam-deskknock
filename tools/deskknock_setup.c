@@ -13,6 +13,7 @@
 
 #include <arpa/inet.h>
 #include <curses.h>
+#include <dirent.h>
 #include <ifaddrs.h>
 #include <ctype.h>
 #include <errno.h>
@@ -24,6 +25,7 @@
 #include <openssl/evp.h>
 #include <openssl/rand.h>
 #include <openssl/x509.h>
+#include <pwd.h>
 #include <pthread.h>
 #include <signal.h>
 #include <stdatomic.h>
@@ -2544,6 +2546,261 @@ static int ui_run_live_test(const dk_config_t *cfg, int repeat_mode)
 }
 
 /* TUI form for all advanced options. */
+#define MAX_SCOPE_OPTIONS 64
+
+static int cmp_scope_option(const void *a, const void *b)
+{
+    return strcmp((const char *)a, (const char *)b);
+}
+
+static int add_scope_option(char options[][64], int n, int max,
+                            const char *name)
+{
+    if (!name || !*name || n >= max)
+        return n;
+    for (int i = 0; i < n; i++) {
+        if (strcmp(options[i], name) == 0)
+            return n;
+    }
+    snprintf(options[n], 64, "%s", name);
+    return n + 1;
+}
+
+static int detect_pam_services(char options[][64], int max)
+{
+    static const char *const skip[] = {
+        "system-auth", "system-login", "system-local-login",
+        "system-remote-login", "system-services", "other",
+    };
+    char dirs[2][PATH_MAX];
+    snprintf(dirs[0], sizeof(dirs[0]), "/etc/pam.d");
+    snprintf(dirs[1], sizeof(dirs[1]), "/usr/lib/pam.d");
+    int n = 0;
+    for (int d = 0; d < 2; d++) {
+        DIR *dir = opendir(dirs[d]);
+        if (!dir)
+            continue;
+        struct dirent *ent;
+        while ((ent = readdir(dir)) != NULL) {
+            const char *name = ent->d_name;
+            if (name[0] == '.' || strlen(name) >= 64)
+                continue;
+            if (strstr(name, ".pacsave") || strstr(name, ".bak") ||
+                strstr(name, ".pre-") || strstr(name, "~"))
+                continue;
+            int is_skip = 0;
+            for (size_t k = 0; k < sizeof(skip) / sizeof(skip[0]); k++) {
+                if (strcmp(name, skip[k]) == 0)
+                    is_skip = 1;
+            }
+            if (!is_skip)
+                n = add_scope_option(options, n, max, name);
+        }
+        closedir(dir);
+    }
+    qsort(options, (size_t)n, 64, cmp_scope_option);
+    return n;
+}
+
+static int detect_local_users(char options[][64], int max)
+{
+    int n = 0;
+    struct passwd *pw;
+    setpwent();
+    while ((pw = getpwent()) != NULL) {
+        if (!pw->pw_name || !pw->pw_shell || !*pw->pw_shell)
+            continue;
+        if (strstr(pw->pw_shell, "nologin") ||
+            strstr(pw->pw_shell, "false"))
+            continue;
+        n = add_scope_option(options, n, max, pw->pw_name);
+    }
+    endpwent();
+    qsort(options, (size_t)n, 64, cmp_scope_option);
+    return n;
+}
+
+static void parse_scope_list(const char *list, char out[][64], int *count,
+                             int max)
+{
+    int n = 0;
+    const char *p = list ? list : "";
+    while (*p) {
+        while (*p == ',' || isspace((unsigned char)*p))
+            p++;
+        if (!*p)
+            break;
+        const char *start = p;
+        while (*p && *p != ',' && !isspace((unsigned char)*p))
+            p++;
+        size_t len = (size_t)(p - start);
+        if (len == 0 || len >= 64 || n >= max)
+            continue;
+        char tok[64];
+        memcpy(tok, start, len);
+        tok[len] = '\0';
+        n = add_scope_option(out, n, max, tok);
+    }
+    *count = n;
+}
+
+static int tui_checklist(const char *title, const char *question,
+                         const char *const *items, unsigned char *checked,
+                         int n)
+{
+    int sel = 0, top = 0;
+    for (;;) {
+        if (tui_ensure_size() != 0)
+            return -1;
+        int rows = LINES - 9;
+        if (rows < 1)
+            rows = 1;
+        if (sel < top)
+            top = sel;
+        if (sel >= top + rows)
+            top = sel - rows + 1;
+        erase();
+        tui_header(title);
+        tui_draw_panel();
+        attron(A_BOLD);
+        mvprintw(3, 2, "%.*s", COLS - 4, question);
+        attroff(A_BOLD);
+        for (int r = 0; r < rows; r++) {
+            int idx = top + r;
+            if (idx >= n)
+                break;
+            int y = 5 + r;
+            if (idx == sel) {
+                attr_t focus = g_ui.colors
+                                   ? (ui_pair_attr(PAIR_HILITE) | A_BOLD)
+                                   : (A_REVERSE | A_BOLD);
+                attron(focus);
+                mvhline(y, 2, ' ', COLS - 4);
+                mvprintw(y, 2, " > [%c] %.*s",
+                         checked[idx] ? 'x' : ' ', COLS - 12, items[idx]);
+                attroff(focus);
+            } else {
+                mvprintw(y, 2, "   [%c] %.*s",
+                         checked[idx] ? 'x' : ' ', COLS - 12, items[idx]);
+            }
+        }
+        char foot[256];
+        snprintf(foot, sizeof(foot),
+                 "Up/Down: move   Space: toggle   Enter: save   Esc: cancel   [%d/%d]",
+                 sel + 1, n);
+        tui_footer(foot);
+        refresh();
+        int ch = getch();
+        if (ch == KEY_UP || ch == 'k') {
+            if (sel > 0)
+                sel--;
+        } else if (ch == KEY_DOWN || ch == 'j') {
+            if (sel + 1 < n)
+                sel++;
+        } else if (ch == KEY_HOME || ch == 'g') {
+            sel = 0;
+        } else if (ch == KEY_END || ch == 'G') {
+            sel = n - 1;
+        } else if (ch == KEY_PPAGE) {
+            sel -= rows;
+            if (sel < 0)
+                sel = 0;
+        } else if (ch == KEY_NPAGE) {
+            sel += rows;
+            if (sel >= n)
+                sel = n - 1;
+        } else if (ch == ' ') {
+            checked[sel] = checked[sel] ? 0 : 1;
+        } else if (ch == '\n' || ch == '\r' || ch == KEY_ENTER) {
+            return 0;
+        } else if (ch == 27 || ch == 'q' || ch == 'Q') {
+            return -1;
+        }
+    }
+}
+
+static void edit_scope_list(dk_config_t *cfg, int services)
+{
+    char found[MAX_SCOPE_OPTIONS + 1][64];
+    int n = services ? detect_pam_services(found, MAX_SCOPE_OPTIONS)
+                     : detect_local_users(found, MAX_SCOPE_OPTIONS);
+    const char *cur = services ? cfg->allowed_services : cfg->allowed_users;
+    char extra[MAX_SCOPE_OPTIONS + 1][64];
+    int nextra = 0;
+    if (cur[0])
+        parse_scope_list(cur, extra, &nextra, MAX_SCOPE_OPTIONS);
+    for (int i = 0; i < nextra; i++)
+        n = add_scope_option(found, n, MAX_SCOPE_OPTIONS + 1, extra[i]);
+
+    char items[MAX_SCOPE_OPTIONS + 2][64];
+    const char *ptrs[MAX_SCOPE_OPTIONS + 2];
+    snprintf(items[0], sizeof(items[0]), "%s",
+             services ? "Allow any service" : "Allow any user");
+    for (int i = 0; i < n; i++)
+        snprintf(items[i + 1], sizeof(items[i + 1]), "%.63s", found[i]);
+    int count = n + 1;
+    for (int i = 0; i < count; i++)
+        ptrs[i] = items[i];
+
+    unsigned char checked[MAX_SCOPE_OPTIONS + 2];
+    memset(checked, 0, sizeof(checked));
+    if (!cur[0]) {
+        checked[0] = 1;
+    } else {
+        for (int i = 0; i < nextra; i++) {
+            for (int j = 1; j < count; j++) {
+                if (strcmp(items[j], extra[i]) == 0)
+                    checked[j] = 1;
+            }
+        }
+    }
+    for (;;) {
+        int rc = tui_checklist(
+            services ? "Allowed PAM services" : "Allowed PAM users",
+            services ? "Check services allowed to use DeskKnock (or Allow any):"
+                     : "Check users allowed to use DeskKnock (or Allow any):",
+            ptrs, checked, count);
+        if (rc != 0)
+            return;
+        if (checked[0]) {
+            if (services)
+                cfg->allowed_services[0] = '\0';
+            else
+                cfg->allowed_users[0] = '\0';
+            return;
+        }
+        char out[256] = { 0 };
+        size_t o = 0;
+        int selected = 0;
+        for (int i = 1; i < count; i++) {
+            if (!checked[i])
+                continue;
+            size_t l = strlen(items[i]);
+            if (o + (selected ? 1 : 0) + l >= sizeof(out))
+                break;
+            if (selected)
+                out[o++] = ',';
+            memcpy(out + o, items[i], l);
+            o += l;
+            selected++;
+        }
+        if (selected == 0) {
+            ui_error_msg("Select at least one %s, or choose Allow any %s.",
+                         services ? "service" : "user",
+                         services ? "service" : "user");
+            continue;
+        }
+        out[o] = '\0';
+        char oerr[128] = { 0 };
+        if (dk_config_set_option(cfg,
+                                 services ? "allowed_services" : "allowed_users",
+                                 out, oerr, sizeof(oerr)) != 0) {
+            ui_error_msg("%s", oerr);
+        }
+        return;
+    }
+}
+
 static void tui_edit_options(dk_config_t *cfg)
 {
     const char *keys[] = {
@@ -2645,6 +2902,14 @@ static void tui_edit_options(dk_config_t *cfg)
                 cfg->require_local_console);
             if (d >= 0)
                 cfg->require_local_console = d;
+            continue;
+        }
+        if ((size_t)choice == 10) {
+            edit_scope_list(cfg, 0);
+            continue;
+        }
+        if ((size_t)choice == 11) {
+            edit_scope_list(cfg, 1);
             continue;
         }
         char cur[256] = "";
