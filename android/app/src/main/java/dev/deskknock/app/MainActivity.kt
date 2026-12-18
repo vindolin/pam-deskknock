@@ -674,9 +674,9 @@ class MainActivity : Activity() {
             buttonRow.visibility = if (paired) View.VISIBLE else View.GONE
         if (::pairHintView.isInitialized) {
             pairHintView.text = if (paired) {
-                "Add another machine:  sudo deskknock-setup pair"
+                "On Linux:  sudo deskknock-setup pair"
             } else {
-                "On Linux run:  sudo deskknock-setup pair\nthen tap Pair with Linux and scan the QR."
+                "On Linux:  sudo deskknock-setup pair\nthen tap Pair with Linux and scan the QR."
             }
         }
     }
