@@ -131,7 +131,7 @@ class MainActivity : Activity() {
             typeface = pixelFontBold
             setPadding(dp(14), dp(8), dp(14), dp(8))
         }
-        val statusCard = makeCard(R.drawable.card_blue)
+        val statusCard = makeCard(R.drawable.card_blue_shadow)
         statusCard.addView(
             statusView,
             LinearLayout.LayoutParams(
@@ -166,7 +166,7 @@ class MainActivity : Activity() {
             ).apply { setMargins(0, dp(4), 0, dp(10)) },
         )
 
-        val actionCard = makeCard(R.drawable.card_lavender)
+        val actionCard = makeCard(R.drawable.card_lavender_shadow)
         actionCard.setPadding(dp(10), dp(12), dp(10), dp(12))
 
         buttonRow = LinearLayout(this).apply {
@@ -273,9 +273,8 @@ class MainActivity : Activity() {
         val advancedPanel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             visibility = View.GONE
-            setBackgroundResource(R.drawable.card_cream)
+            setBackgroundResource(R.drawable.card_cream_shadow)
             setPadding(dp(12), dp(12), dp(12), dp(12))
-            elevation = dp(2).toFloat()
         }
         val advancedToggle = ImageButton(this).apply {
             setImageResource(R.drawable.advanced)
@@ -988,7 +987,6 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setBackgroundResource(backgroundRes)
             setPadding(dp(12), dp(12), dp(12), dp(12))
-            elevation = dp(2).toFloat()
         }
 
     private fun dp(value: Int): Int =
