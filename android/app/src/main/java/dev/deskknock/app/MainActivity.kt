@@ -131,10 +131,7 @@ class MainActivity : Activity() {
             typeface = pixelFontBold
             setPadding(dp(14), dp(8), dp(14), dp(8))
         }
-        val statusCard = makeCard(
-            Color.parseColor("#F1F7FF"),
-            Color.parseColor("#C9DDF2"),
-        )
+        val statusCard = makeCard(R.drawable.card_blue)
         statusCard.addView(
             statusView,
             LinearLayout.LayoutParams(
@@ -169,10 +166,7 @@ class MainActivity : Activity() {
             ).apply { setMargins(0, dp(4), 0, dp(10)) },
         )
 
-        val actionCard = makeCard(
-            Color.parseColor("#FAF7FF"),
-            Color.parseColor("#D9CBF2"),
-        )
+        val actionCard = makeCard(R.drawable.card_lavender)
         actionCard.setPadding(dp(10), dp(12), dp(10), dp(12))
 
         buttonRow = LinearLayout(this).apply {
@@ -279,12 +273,7 @@ class MainActivity : Activity() {
         val advancedPanel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             visibility = View.GONE
-            background = pillDrawable(
-                Color.parseColor("#F7F5F0"),
-                Color.parseColor("#DDD5C6"),
-                14,
-                2,
-            )
+            setBackgroundResource(R.drawable.card_cream)
             setPadding(dp(12), dp(12), dp(12), dp(12))
             elevation = dp(2).toFloat()
         }
@@ -580,8 +569,6 @@ class MainActivity : Activity() {
         statusView.background = pillDrawable(
             Color.parseColor(fill),
             Color.parseColor(stroke),
-            16,
-            2,
         )
         statusView.setTextColor(Color.parseColor(fg))
         applyListenerButtonState(running)
@@ -983,21 +970,17 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun pillDrawable(
-        fillColor: Int,
-        strokeColor: Int,
-        radiusDp: Int = 14,
-        strokeDp: Int = 2,
-    ): GradientDrawable = GradientDrawable().apply {
-        cornerRadius = dp(radiusDp).toFloat()
-        setColor(fillColor)
-        setStroke(dp(strokeDp), strokeColor)
-    }
+    private fun pillDrawable(fillColor: Int, strokeColor: Int): GradientDrawable =
+        GradientDrawable().apply {
+            cornerRadius = 0f
+            setColor(fillColor)
+            setStroke(dp(3), strokeColor)
+        }
 
-    private fun makeCard(fillColor: Int, strokeColor: Int): LinearLayout =
+    private fun makeCard(backgroundRes: Int): LinearLayout =
         LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = pillDrawable(fillColor, strokeColor, 14, 2)
+            setBackgroundResource(backgroundRes)
             setPadding(dp(12), dp(12), dp(12), dp(12))
             elevation = dp(2).toFloat()
         }
