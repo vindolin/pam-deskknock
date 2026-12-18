@@ -129,7 +129,9 @@ class MainActivity : Activity() {
         statusView = TextView(this).apply {
             setPixelFontSize(12f)
             typeface = pixelFontBold
-            setPadding(dp(14), dp(8), dp(14), dp(8))
+            // Press Start 2P has an asymmetric vertical glyph box; bias the
+            // padding down slightly so the label is optically centered in the pill.
+            setPadding(dp(14), dp(10), dp(14), dp(6))
         }
         val statusCard = makeCard(R.drawable.card_blue_shadow)
         statusCard.addView(
