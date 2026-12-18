@@ -148,7 +148,7 @@ class MainActivity : Activity() {
             // Fixed-height info block so status wording never shifts the
             // action buttons vertically.
             minLines = 4
-            maxLines = 4
+            maxLines = 8
             ellipsize = TextUtils.TruncateAt.END
         }
         statusCard.addView(
@@ -543,16 +543,22 @@ class MainActivity : Activity() {
         } else {
             "${ips.first()}:${Protocol.DEFAULT_PORT}"
         }
-        val hostsText = if (hosts.isEmpty()) {
-            "none yet"
-        } else {
-            hosts.joinToString(", ")
-        }
         val activity = DeskKnockService.lastStatus
-        var infoText = "Phone: $phoneText\nPaired Linux: $hostsText\n(tap here to manage paired hosts)"
+        val sb = StringBuilder()
+        sb.append("Phone IP:   ").append(phoneText)
+        if (hosts.isEmpty()) {
+            sb.append("\nPaired IPs: none yet")
+        } else {
+            hosts.forEachIndexed { i, host ->
+                sb.append('\n')
+                sb.append(if (i == 0) "Paired IPs: " else "            ")
+                sb.append(host)
+            }
+        }
+        sb.append("\n(tap here to manage paired hosts)")
         if (running && activity.startsWith("Rate limited"))
-            infoText += "\n$activity"
-        infoView.text = infoText
+            sb.append('\n').append(activity)
+        infoView.text = sb.toString()
         val status = when {
             ips.isEmpty() -> "No Wi-Fi"
             running -> "Listening"
