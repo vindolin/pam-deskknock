@@ -118,7 +118,7 @@ static void pam_countdown_cb(void *user, uint32_t elapsed_ms,
     if (cd->ansi && cd->frames > 0)
         prefix = "\r\033[1A\033[2K";
     snprintf(msg, sizeof(msg), "%s%s [%s] %u%%",
-             prefix, cd->prompt ? cd->prompt : "Knock, Knock Who's There?",
+             prefix, cd->prompt ? cd->prompt : "🧐 Knock, Knock Who's There?",
              bar, (unsigned)pct);
     cd->frames++;
     if (pam_info(cd->pamh, "%s", msg) != PAM_SUCCESS)
