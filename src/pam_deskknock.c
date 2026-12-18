@@ -272,6 +272,13 @@ PAM_DESKKNOCK_EXPORT int pam_sm_authenticate(pam_handle_t *pamh, int flags,
         dk_capture_free(cap);
         goto out;
     }
+    if (res.status != DK_OK && countdown.enabled && countdown.ansi &&
+        countdown.frames > 0) {
+        /* Erase the progress line and put the cursor back where it was so the
+         * password prompt (or PAM error) starts on a clean line. */
+        (void)pam_info(pamh, "\033[1A\033[2K\033[1A");
+        countdown.enabled = 0;
+    }
     if (res.status == DK_OK) {
         rc = PAM_SUCCESS;
     } else {
