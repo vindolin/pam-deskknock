@@ -115,9 +115,9 @@ class BannerWaveView(context: Context) : View(context) {
         // Vertical guides from scratchpad/banner2.psd (x/32 px), plus edges.
         private val GUIDE_BOUNDS = intArrayOf(0, 70, 134, 202, 273, 343, 418, 488, 556, 630)
         private const val CHAR_COUNT = 9
-        private const val PULSE_MS = 320f
-        private const val STAGGER_MS = 34f
-        private const val WAVE_TOTAL_MS = 600L
+        private const val PULSE_MS = 250f
+        private const val STAGGER_MS = 27f
+        private const val WAVE_TOTAL_MS = 480L
         private const val MAX_CONCURRENT_WAVES = 4
     }
 }
