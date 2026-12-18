@@ -10,6 +10,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -122,17 +123,30 @@ class MainActivity : Activity() {
             text = "Unlock Linux by tapping a key on your keyboard while your phone on the desk senses the vibration and confirms the timing."
             setPixelFontSize(9f)
             typeface = pixelFont
-            setPadding(0, dp(4), 0, dp(16))
+            setTextColor(Color.parseColor("#4A4A4A"))
+            setPadding(0, dp(4), 0, dp(10))
         })
         statusView = TextView(this).apply {
             setPixelFontSize(12f)
             typeface = pixelFontBold
+            setPadding(dp(14), dp(8), dp(14), dp(8))
         }
-        root.addView(statusView)
+        val statusCard = makeCard(
+            Color.parseColor("#F1F7FF"),
+            Color.parseColor("#C9DDF2"),
+        )
+        statusCard.addView(
+            statusView,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ),
+        )
         infoView = TextView(this).apply {
             setPixelFontSize(9f)
             typeface = pixelFont
-            setPadding(0, dp(4), 0, dp(12))
+            setTextColor(Color.parseColor("#444444"))
+            setPadding(0, dp(10), 0, 0)
             setTextIsSelectable(true)
             // Fixed-height info block so status wording never shifts the
             // action buttons vertically.
@@ -140,7 +154,26 @@ class MainActivity : Activity() {
             maxLines = 4
             ellipsize = TextUtils.TruncateAt.END
         }
-        root.addView(infoView)
+        statusCard.addView(
+            infoView,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ),
+        )
+        root.addView(
+            statusCard,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { setMargins(0, dp(4), 0, dp(10)) },
+        )
+
+        val actionCard = makeCard(
+            Color.parseColor("#FAF7FF"),
+            Color.parseColor("#D9CBF2"),
+        )
+        actionCard.setPadding(dp(10), dp(12), dp(10), dp(12))
 
         buttonRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -173,18 +206,24 @@ class MainActivity : Activity() {
             }
         buttonRow.addView(startButton, weightedWithMargins(1f, 6))
         buttonRow.addView(stopButton, weightedWithMargins(1f, 6))
-        root.addView(buttonRow)
+        actionCard.addView(
+            buttonRow,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ),
+        )
 
         val pairRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.BOTTOM
         }
-        root.addView(
+        actionCard.addView(
             pairRow,
             LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT,
-            ).apply { setMargins(0, dp(12), 0, dp(4)) },
+            ).apply { setMargins(0, dp(8), 0, dp(4)) },
         )
         pairButton = Button(this).apply {
             text = "Pair with Linux"
@@ -199,7 +238,7 @@ class MainActivity : Activity() {
                 0,
             )
             compoundDrawablePadding = dp(14)
-            setPadding(dp(24), dp(22), dp(24), dp(36))
+            setPadding(dp(12), dp(22), dp(12), dp(36))
             setOnClickListener {
                 startActivityForResult(
                     Intent(this@MainActivity, QrScanActivity::class.java),
@@ -218,14 +257,36 @@ class MainActivity : Activity() {
             text = "On Linux run:  sudo deskknock-setup pair"
             setPixelFontSize(9f)
             typeface = pixelFont
+            setTextColor(Color.parseColor("#555555"))
             gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(0, dp(4), 0, 0)
+            setPadding(0, dp(6), 0, 0)
         }
-        root.addView(pairHintView)
+        actionCard.addView(
+            pairHintView,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ),
+        )
+        root.addView(
+            actionCard,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { setMargins(0, dp(2), 0, dp(10)) },
+        )
 
         val advancedPanel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             visibility = View.GONE
+            background = pillDrawable(
+                Color.parseColor("#F7F5F0"),
+                Color.parseColor("#DDD5C6"),
+                14,
+                2,
+            )
+            setPadding(dp(12), dp(12), dp(12), dp(12))
+            elevation = dp(2).toFloat()
         }
         val advancedToggle = ImageButton(this).apply {
             setImageResource(R.drawable.advanced)
@@ -369,7 +430,13 @@ class MainActivity : Activity() {
             LinearLayout.LayoutParams.WRAP_CONTENT,
         ))
         advancedPanel.addView(addRow)
-        root.addView(advancedPanel)
+        root.addView(
+            advancedPanel,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { setMargins(0, dp(6), 0, dp(8)) },
+        )
 
         val scroll = ScrollView(this).apply { addView(root) }
         val page = LinearLayout(this).apply {
@@ -505,7 +572,18 @@ class MainActivity : Activity() {
         }
         statusView.text = status
         val ok = running && ips.isNotEmpty()
-        statusView.setTextColor(Color.parseColor(if (ok) "#00A000" else "#D00000"))
+        val (fill, stroke, fg) = when {
+            ok -> Triple("#E4F7E4", "#00A000", "#007A00")
+            status == "Stopped" -> Triple("#FFF4D6", "#D08A00", "#8A5A00")
+            else -> Triple("#FDE6E6", "#D00000", "#B00000")
+        }
+        statusView.background = pillDrawable(
+            Color.parseColor(fill),
+            Color.parseColor(stroke),
+            16,
+            2,
+        )
+        statusView.setTextColor(Color.parseColor(fg))
         applyListenerButtonState(running)
     }
 
@@ -904,6 +982,25 @@ class MainActivity : Activity() {
                 (part.toIntOrNull() ?: 256) in 0..255
         }
     }
+
+    private fun pillDrawable(
+        fillColor: Int,
+        strokeColor: Int,
+        radiusDp: Int = 14,
+        strokeDp: Int = 2,
+    ): GradientDrawable = GradientDrawable().apply {
+        cornerRadius = dp(radiusDp).toFloat()
+        setColor(fillColor)
+        setStroke(dp(strokeDp), strokeColor)
+    }
+
+    private fun makeCard(fillColor: Int, strokeColor: Int): LinearLayout =
+        LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = pillDrawable(fillColor, strokeColor, 14, 2)
+            setPadding(dp(12), dp(12), dp(12), dp(12))
+            elevation = dp(2).toFloat()
+        }
 
     private fun dp(value: Int): Int =
         (value * resources.displayMetrics.density).toInt()
