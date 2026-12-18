@@ -25,7 +25,6 @@ import android.view.MotionEvent
 import android.view.View
 import android.util.TypedValue
 import android.view.WindowInsets
-import android.view.animation.DecelerateInterpolator
 import android.widget.Button
 import android.widget.EditText
 import android.widget.ImageButton
@@ -55,7 +54,7 @@ class MainActivity : Activity() {
     private lateinit var hostListContainer: LinearLayout
     private lateinit var pixelFont: Typeface
     private lateinit var pixelFontBold: Typeface
-    private lateinit var bannerView: ImageView
+    private lateinit var bannerView: BannerWaveView
     private var keyInfo: DeskKnockCrypto.PublicKeyInfo? = null
 
     private val handler = Handler(Looper.getMainLooper())
@@ -73,7 +72,7 @@ class MainActivity : Activity() {
                 lastImpactSeq = seq
                 animateBannerKnock()
             }
-            handler.postDelayed(this, 40)
+            handler.postDelayed(this, 16)
         }
     }
 
@@ -86,11 +85,8 @@ class MainActivity : Activity() {
         val baseTop = dp(16)
         val baseRight = dp(20)
         val baseBottom = dp(24)
-        bannerView = ImageView(this).apply {
-            setImageResource(R.drawable.banner)
+        bannerView = BannerWaveView(this).apply {
             contentDescription = "DeskKnock"
-            adjustViewBounds = true
-            scaleType = ImageView.ScaleType.FIT_CENTER
             setPadding(baseLeft, baseTop, baseRight, dp(8))
         }
         val root = LinearLayout(this).apply {
@@ -512,6 +508,7 @@ class MainActivity : Activity() {
         super.onPause()
         handler.removeCallbacks(refreshTask)
         handler.removeCallbacks(pulseTask)
+        if (::bannerView.isInitialized) bannerView.clearWaves()
     }
 
     private fun startListener() {
@@ -641,26 +638,7 @@ class MainActivity : Activity() {
 
     private fun animateBannerKnock() {
         if (!::bannerView.isInitialized) return
-        bannerView.animate().cancel()
-        bannerView.translationY = 0f
-        bannerView.scaleX = 1f
-        bannerView.scaleY = 1f
-        bannerView.animate()
-            .translationY(dp(6).toFloat())
-            .scaleX(1.02f)
-            .scaleY(0.97f)
-            .setDuration(60)
-            .setInterpolator(DecelerateInterpolator())
-            .withEndAction {
-                bannerView.animate()
-                    .translationY(0f)
-                    .scaleX(1f)
-                    .scaleY(1f)
-                    .setDuration(150)
-                    .setInterpolator(DecelerateInterpolator())
-                    .start()
-            }
-            .start()
+        bannerView.knock()
     }
 
     private fun updatePairButtonText() {
