@@ -116,6 +116,53 @@ static void test_abort_esc(void)
     close(p[1]);
 }
 
+static void test_unexpected_first_key(void)
+{
+    int p[2];
+    CHECK(pipe(p) == 0);
+    int fl = fcntl(p[0], F_GETFL);
+    CHECK(fl >= 0);
+    if (fl >= 0)
+        CHECK(fcntl(p[0], F_SETFL, fl | O_NONBLOCK) == 0);
+    dk_capture_t *cap = dk_capture_create(DK_DEFAULT_KEY_CODE);
+    CHECK(cap != NULL);
+    CHECK(dk_capture_add_fd(cap, p[0], 0) == 0);
+    struct input_event ev;
+    memset(&ev, 0, sizeof(ev));
+    ev.type = EV_KEY;
+    ev.code = KEY_A;
+    ev.value = 1;
+    ev.time.tv_sec = 1000;
+    CHECK(write(p[1], &ev, sizeof(ev)) == (ssize_t)sizeof(ev));
+    CHECK(dk_capture_unexpected_key(cap) == 0);
+    dk_capture_handle_fd(cap, p[0], 1000);
+    CHECK(dk_capture_unexpected_key(cap) == 1);
+    CHECK_UINT_EQ(dk_capture_count(cap), 0);
+    dk_capture_reset(cap);
+    CHECK(dk_capture_unexpected_key(cap) == 0);
+
+    /* Configured key first, then another key: not an unexpected first key. */
+    memset(&ev, 0, sizeof(ev));
+    ev.type = EV_KEY;
+    ev.code = DK_DEFAULT_KEY_CODE;
+    ev.value = 1;
+    ev.time.tv_sec = 1000;
+    CHECK(write(p[1], &ev, sizeof(ev)) == (ssize_t)sizeof(ev));
+    memset(&ev, 0, sizeof(ev));
+    ev.type = EV_KEY;
+    ev.code = KEY_A;
+    ev.value = 1;
+    ev.time.tv_sec = 1000;
+    ev.time.tv_usec = 50000;
+    CHECK(write(p[1], &ev, sizeof(ev)) == (ssize_t)sizeof(ev));
+    dk_capture_handle_fd(cap, p[0], 1000);
+    CHECK(dk_capture_unexpected_key(cap) == 0);
+    CHECK_UINT_EQ(dk_capture_count(cap), 1);
+    dk_capture_free(cap);
+    close(p[0]);
+    close(p[1]);
+}
+
 static void test_overflow(void)
 {
     int fds[2];
@@ -171,6 +218,7 @@ int main(void)
     test_timestamps_and_filtering();
     test_overflow();
     test_abort_esc();
+    test_unexpected_first_key();
     test_zero_timestamp_fallback();
     test_open_devices();
     return TEST_SUMMARY();

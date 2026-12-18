@@ -23,6 +23,7 @@ typedef enum {
     DK_FAIL_TAP_MISMATCH,
     DK_FAIL_REMOTE,
     DK_FAIL_ABORTED,
+    DK_FAIL_UNEXPECTED_KEY,
     DK_FAIL_INTERNAL
 } dk_status_t;
 

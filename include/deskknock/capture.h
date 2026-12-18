@@ -30,5 +30,7 @@ size_t dk_capture_count(const dk_capture_t *cap);
 int dk_capture_overflowed(const dk_capture_t *cap);
 /* 1 if the user pressed Escape (KEY_ESC) while capturing; abort early. */
 int dk_capture_aborted(const dk_capture_t *cap);
+/* 1 if the first key press during capture was not the configured knock key. */
+int dk_capture_unexpected_key(const dk_capture_t *cap);
 
 #endif

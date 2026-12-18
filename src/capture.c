@@ -29,6 +29,9 @@ struct dk_capture {
     uint64_t first_ts_us;
     int overflow;
     int abort_requested;
+    int first_key_seen;
+    int first_key_code;
+    int unexpected_key;
 };
 
 dk_capture_t *dk_capture_create(uint32_t key_code)
@@ -142,6 +145,9 @@ void dk_capture_reset(dk_capture_t *cap)
     cap->first_ts_us = 0;
     cap->overflow = 0;
     cap->abort_requested = 0;
+    cap->first_key_seen = 0;
+    cap->first_key_code = 0;
+    cap->unexpected_key = 0;
     memset(cap->deltas, 0, sizeof(cap->deltas));
 }
 
@@ -198,6 +204,14 @@ void dk_capture_handle_fd(dk_capture_t *cap, int fd, uint64_t now_ms)
         size_t cnt = (size_t)n / sizeof(evs[0]);
         for (size_t i = 0; i < cnt; i++) {
             if (evs[i].type == EV_KEY && evs[i].value == 1) {
+                if (!cap->first_key_seen) {
+                    cap->first_key_seen = 1;
+                    cap->first_key_code = evs[i].code;
+                    if (evs[i].code != cap->key_code &&
+                        evs[i].code != KEY_ESC) {
+                        cap->unexpected_key = 1;
+                    }
+                }
                 if (evs[i].code == KEY_ESC && cap->key_code != KEY_ESC) {
                     cap->abort_requested = 1;
                 } else if (evs[i].code == cap->key_code) {
@@ -232,4 +246,9 @@ int dk_capture_overflowed(const dk_capture_t *cap)
 int dk_capture_aborted(const dk_capture_t *cap)
 {
     return cap ? cap->abort_requested : 0;
+}
+
+int dk_capture_unexpected_key(const dk_capture_t *cap)
+{
+    return cap ? cap->unexpected_key : 0;
 }

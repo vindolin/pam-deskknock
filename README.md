@@ -53,7 +53,8 @@ The full wire format and signing rules are in
    that case Linux searches for an ordered subset of phone events of the same
    count as the Linux taps whose intervals all match within tolerance. Press
    `Esc` during the capture window to cancel immediately and fall through to
-   the password prompt.
+   the password prompt; pressing any other key as the first key of a capture
+   also cancels (e.g. starting to type the password falls back immediately).
 5. On success PAM returns `PAM_SUCCESS`; only a validly signed response that
    fails tap verification returns `PAM_AUTH_ERR`. Timeouts, unavailable
    phone/config errors, remote error packets, and malformed/forged/bad-signature

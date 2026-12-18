@@ -225,7 +225,9 @@ Example for `nonce = 00 01 ... 1f` and deltas `[0, 214, 431, 655]`:
 - Records `EV_KEY` events where `code == key_code && value == 1` (press only;
   ignores release `0` and auto-repeat `2`). A `KEY_ESC` press (unless `Esc`
   itself is configured as `key_code`) sets the abort flag so the session stops
-  early and returns `PAM_IGNORE`.
+  early and returns `PAM_IGNORE`; if the first key press of the window is any
+  other key (not `key_code`/`Esc`), the session also aborts with `PAM_IGNORE`
+  so password typing falls back immediately.
 - Deltas are computed from kernel event timestamps relative to the first tap,
   rounded to the nearest millisecond: `round((t_i - t_0) / 1000 µs)`.
 - Taps are collected only until `challenge_sent + window_ms`; the module then
@@ -277,7 +279,7 @@ Example for `nonce = 00 01 ... 1f` and deltas `[0, 214, 431, 655]`:
 | Scope policy mismatch (`allowed_users`/`allowed_services`/`require_local_console`) | — | `PAM_IGNORE` |
 | Valid signature, matching taps | `ok` | `PAM_SUCCESS` |
 | Valid signature, tap count/timing mismatch or too few Linux taps | `too_few_taps`, `tap_count_mismatch`, `tap_mismatch` | `PAM_AUTH_ERR` |
-| Timeout, network, key/config error, any remote error packet (including `too_few_taps`), only malformed/bad-signature packets received, or `Esc` pressed during capture | `timeout`, `network_error`, `key_error`, `config_error`, `remote_error`, `malformed_packet`, `bad_signature`, `aborted`, … | `PAM_IGNORE` |
+| Timeout, network, key/config error, any remote error packet (including `too_few_taps`), only malformed/bad-signature packets received, `Esc` pressed during capture, or first pressed key is not the knock key | `timeout`, `network_error`, `key_error`, `config_error`, `remote_error`, `malformed_packet`, `bad_signature`, `aborted`, `unexpected_key`, … | `PAM_IGNORE` |
 
 Both `PAM_AUTH_ERR` and `PAM_IGNORE` fall through to `pam_unix.so` in the
 recommended stack (`auth [success=1 default=ignore] pam_deskknock.so ...`).

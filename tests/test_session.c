@@ -63,6 +63,7 @@ static EVP_PKEY *g_alt_key;
 static char g_pub_b64[2048];
 static uint32_t g_max_taps = 8;
 static int g_inject_esc = 0;
+static int g_first_key_code = 0;
 
 static void silent_log(int level, const char *msg)
 {
@@ -250,6 +251,17 @@ static dk_session_result_t run_case(const uint32_t *ld, size_t ln,
     h.cap = dk_capture_create(DK_DEFAULT_KEY_CODE);
     CHECK(h.cap != NULL);
     CHECK(dk_capture_add_fd(h.cap, h.pipe_r, 0) == 0);
+    if (g_first_key_code) {
+        struct input_event ev;
+        memset(&ev, 0, sizeof(ev));
+        ev.type = EV_KEY;
+        ev.code = (unsigned short)g_first_key_code;
+        ev.value = 1;
+        uint64_t ts0 = mono_us() - 50000;
+        ev.time.tv_sec = (time_t)(ts0 / 1000000ULL);
+        ev.time.tv_usec = (suseconds_t)(ts0 % 1000000ULL);
+        CHECK(write(h.pipe_w, &ev, sizeof(ev)) == (ssize_t)sizeof(ev));
+    }
     write_linux_taps(h.pipe_w, ld, ln);
     if (g_inject_esc) {
         struct input_event ev;
@@ -406,6 +418,18 @@ static void test_abort_esc(void)
     CHECK(elapsed < 500);
 }
 
+static void test_unexpected_first_key(void)
+{
+    g_first_key_code = KEY_A;
+    uint64_t elapsed = 0;
+    dk_session_result_t r = run_case(L4, 4, L4, 4, MODE_NONE, 2000, 2000,
+                                     15, 0, 25, &elapsed, NULL, NULL);
+    g_first_key_code = 0;
+    CHECK(r.status == DK_FAIL_UNEXPECTED_KEY);
+    CHECK(dk_status_is_proof_failure(r.status) == 0);
+    CHECK(elapsed < 500);
+}
+
 static void test_capture_overflow(void)
 {
     uint32_t linux_taps[17];
@@ -526,6 +550,7 @@ int main(void)
     test_extra_phone_taps();
     test_capture_overflow();
     test_abort_esc();
+    test_unexpected_first_key();
     test_crypto_failures();
     test_timeout_and_errors();
 

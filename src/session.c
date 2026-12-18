@@ -37,6 +37,7 @@ const char *dk_status_str(dk_status_t status)
     case DK_FAIL_TAP_MISMATCH: return "tap_mismatch";
     case DK_FAIL_REMOTE: return "remote_error";
     case DK_FAIL_ABORTED: return "aborted";
+    case DK_FAIL_UNEXPECTED_KEY: return "unexpected_key";
     case DK_FAIL_INTERNAL: return "internal_error";
     }
     return "unknown";
@@ -206,6 +207,7 @@ int dk_session_run_ex(const dk_config_t *cfg, dk_capture_t *cap,
 
     int got_response = 0;
     int aborted = 0;
+    int unexpected_key = 0;
     int got_remote_error = 0;
     char remote_error[32] = { 0 };
     int last_malformed = 0;
@@ -388,6 +390,10 @@ int dk_session_run_ex(const dk_config_t *cfg, dk_capture_t *cap,
             aborted = 1;
             break;
         }
+        if (dk_capture_unexpected_key(cap)) {
+            unexpected_key = 1;
+            break;
+        }
         if (progress && !progress_end_sent && now >= capture_end &&
             (uint64_t)last_progress_sec * 1000ULL < cfg->window_ms) {
             progress(user, cfg->window_ms, cfg->window_ms);
@@ -411,6 +417,11 @@ int dk_session_run_ex(const dk_config_t *cfg, dk_capture_t *cap,
         res->status = DK_FAIL_ABORTED;
         set_detail(res, "aborted by Escape key");
         dk_log(DK_LOG_INFO, "authentication cancelled by Escape key");
+    } else if (unexpected_key) {
+        res->status = DK_FAIL_UNEXPECTED_KEY;
+        set_detail(res, "first pressed key was not the configured knock key");
+        dk_log(DK_LOG_INFO,
+               "authentication cancelled: first key was not the knock key");
     } else if (got_response) {
         res->phone_count = resp.tap_count;
         memcpy(res->phone_deltas, resp.deltas_ms,
