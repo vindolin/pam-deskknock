@@ -27,7 +27,10 @@ class BannerWaveView(context: Context) : View(context) {
     private val waveStarts = ArrayList<Long>()
     private val density = context.resources.displayMetrics.density
     private val amplitudePx = 8f * density
+    private val ambientAmplitudePx = 3f * density
     private val maxLiftPx = 16f * density
+    private var ambientActive = false
+    private var ambientStartMs = 0L
 
     fun knock() {
         val now = SystemClock.uptimeMillis()
@@ -42,6 +45,13 @@ class BannerWaveView(context: Context) : View(context) {
             waveStarts.clear()
             invalidate()
         }
+    }
+
+    fun setAmbientActive(active: Boolean) {
+        if (ambientActive == active) return
+        ambientActive = active
+        if (active) ambientStartMs = SystemClock.uptimeMillis()
+        invalidate()
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
@@ -69,6 +79,13 @@ class BannerWaveView(context: Context) : View(context) {
             waveStarts.removeAt(0)
         }
         val offsets = FloatArray(CHAR_COUNT)
+        if (ambientActive) {
+            val t = (now - ambientStartMs) / 1000f
+            for (i in 0 until CHAR_COUNT) {
+                val phase = 2f * PI.toFloat() * t / AMBIENT_PERIOD_S - i * AMBIENT_PHASE
+                offsets[i] += ambientAmplitudePx * sin(phase)
+            }
+        }
         if (waveStarts.isNotEmpty()) {
             for (start in waveStarts) {
                 val elapsed = (now - start).toFloat()
@@ -80,9 +97,9 @@ class BannerWaveView(context: Context) : View(context) {
                     }
                 }
             }
-            for (i in offsets.indices) {
-                offsets[i] = offsets[i].coerceIn(-maxLiftPx, 0f)
-            }
+        }
+        for (i in offsets.indices) {
+            offsets[i] = offsets[i].coerceIn(-maxLiftPx, ambientAmplitudePx)
         }
 
         val availWidth = (width - paddingLeft - paddingRight).coerceAtLeast(1).toFloat()
@@ -105,7 +122,7 @@ class BannerWaveView(context: Context) : View(context) {
             canvas.restore()
         }
 
-        if (waveStarts.isNotEmpty()) {
+        if (ambientActive || waveStarts.isNotEmpty()) {
             postInvalidateOnAnimation()
         }
     }
@@ -119,5 +136,7 @@ class BannerWaveView(context: Context) : View(context) {
         private const val STAGGER_MS = 27f
         private const val WAVE_TOTAL_MS = 480L
         private const val MAX_CONCURRENT_WAVES = 4
+        private const val AMBIENT_PERIOD_S = 1.9f
+        private const val AMBIENT_PHASE = 0.55f
     }
 }

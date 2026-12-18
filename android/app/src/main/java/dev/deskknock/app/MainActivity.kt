@@ -502,13 +502,17 @@ class MainActivity : Activity() {
         lastImpactSeq = DeskKnockEvents.impactSeq
         handler.removeCallbacks(pulseTask)
         handler.post(pulseTask)
+        if (::bannerView.isInitialized) bannerView.setAmbientActive(true)
     }
 
     override fun onPause() {
         super.onPause()
         handler.removeCallbacks(refreshTask)
         handler.removeCallbacks(pulseTask)
-        if (::bannerView.isInitialized) bannerView.clearWaves()
+        if (::bannerView.isInitialized) {
+            bannerView.setAmbientActive(false)
+            bannerView.clearWaves()
+        }
     }
 
     private fun startListener() {
