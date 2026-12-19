@@ -8,6 +8,7 @@
 #include <limits.h>
 #include <openssl/bio.h>
 #include <openssl/core_names.h>
+#include <openssl/ec.h>
 #include <openssl/err.h>
 #include <openssl/pem.h>
 #include <openssl/x509.h>
@@ -253,14 +254,28 @@ int dk_ecdsa_verify_response(EVP_PKEY *key, const dk_response_t *resp,
                            resp->signature_len, err, errlen);
 }
 
+static int generate_ec_key(int nid, EVP_PKEY **out)
+{
+    EVP_PKEY_CTX *ctx = EVP_PKEY_CTX_new_id(EVP_PKEY_EC, NULL);
+    if (!ctx)
+        return -1;
+    int ok = EVP_PKEY_keygen_init(ctx) > 0 &&
+             EVP_PKEY_CTX_set_ec_paramgen_curve_nid(ctx, nid) > 0 &&
+             EVP_PKEY_keygen(ctx, out) > 0;
+    EVP_PKEY_CTX_free(ctx);
+    return ok ? 0 : -1;
+}
+
 int dk_generate_p256(EVP_PKEY **out, char *err, size_t errlen)
 {
     if (!out) {
         set_err(err, errlen, "invalid arguments");
         return -1;
     }
-    *out = EVP_EC_gen("P-256");
-    if (!*out) {
+    *out = NULL;
+    if (generate_ec_key(NID_X9_62_prime256v1, out) != 0 || !*out) {
+        EVP_PKEY_free(*out);
+        *out = NULL;
         set_openssl_err(err, errlen, "P-256 key generation failed");
         return -1;
     }

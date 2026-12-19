@@ -3,6 +3,7 @@
 #include "deskknock/base64.h"
 #include "deskknock/protocol.h"
 
+#include <openssl/ec.h>
 #include <openssl/evp.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -12,7 +13,19 @@
 
 static EVP_PKEY *make_p384(void)
 {
-    return EVP_EC_gen("P-384");
+    EVP_PKEY_CTX *ctx = EVP_PKEY_CTX_new_id(EVP_PKEY_EC, NULL);
+    EVP_PKEY *key = NULL;
+    if (!ctx)
+        return NULL;
+    int ok = EVP_PKEY_keygen_init(ctx) > 0 &&
+             EVP_PKEY_CTX_set_ec_paramgen_curve_nid(ctx, NID_secp384r1) > 0 &&
+             EVP_PKEY_keygen(ctx, &key) > 0;
+    EVP_PKEY_CTX_free(ctx);
+    if (!ok) {
+        EVP_PKEY_free(key);
+        return NULL;
+    }
+    return key;
 }
 
 int main(void)
